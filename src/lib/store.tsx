@@ -1,38 +1,81 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useMemo,
+  ReactNode,
+  useCallback,
+} from 'react';
 import {
   Agent,
   Project,
   Task,
   ActivityLogItem,
   WorkflowPlan,
-  BolnaCallPayload,
-  BolnaExecutionResult,
+  ExecutionResult,
   TaskStatus,
   EventBrief,
   ConversationMessage,
   ConversationPhase,
   EventAttendee,
+  EchoFrameTab,
+  SarvamSettings,
+  Incident,
+  IncidentStatus,
+  Announcement,
+  QaQuestion,
+  Volunteer,
+  Vendor,
+  EventSpeaker,
+  AgendaItem,
+  EventConflict,
+  OperationalProposal,
 } from './types';
-import { INITIAL_AGENTS, INITIAL_PROJECTS, INITIAL_TASKS, INITIAL_ACTIVITY_LOGS } from './initial-data';
-import { BolnaSettings, DEFAULT_BOLNA_SETTINGS, bolnaService } from './bolna-client';
-import { SupabaseSettings, DEFAULT_SUPABASE_SETTINGS } from './supabase-client';
+import {
+  INITIAL_AGENTS,
+  INITIAL_PROJECTS,
+  INITIAL_TASKS,
+  INITIAL_ACTIVITY_LOGS,
+  INITIAL_INCIDENTS,
+  INITIAL_ANNOUNCEMENTS,
+  INITIAL_QA_QUESTIONS,
+  INITIAL_PROPOSALS,
+} from './initial-data';
+import { SupabaseSettings, DEFAULT_SUPABASE_SETTINGS, getSupabaseClient } from './supabase-client';
+import { detectEventConflicts, parseTimeToMinutes, formatMinutesToTime } from './conflict-engine';
 import confetti from 'canvas-confetti';
 
-export type EchoFrameTab = 'operator' | 'dashboard' | 'agents' | 'command' | 'operations' | 'projects' | 'stage-host' | 'attendees' | 'settings';
+export type { EchoFrameTab };
+
+export const DEFAULT_SARVAM_SETTINGS: SarvamSettings = {
+  apiKey: '',
+  defaultLanguage: 'en-IN',
+  defaultVoiceId: 'shubh_en_narration',
+  ttsModel: 'bulbul:v4-flash',
+  sttModel: 'saarika:v2.5',
+  llmModel: 'sarvam-105b',
+  sandboxMode: true,
+};
 
 interface EchoFrameContextType {
   agents: Agent[];
   projects: Project[];
   tasks: Task[];
   activityLogs: ActivityLogItem[];
-  bolnaSettings: BolnaSettings;
+  incidents: Incident[];
+  announcements: Announcement[];
+  qaQuestions: QaQuestion[];
+  proposals: OperationalProposal[];
+  conflicts: EventConflict[];
+  sarvamSettings: SarvamSettings;
   supabaseSettings: SupabaseSettings;
   activeTab: EchoFrameTab;
   selectedProjectId: string | null;
   activeApprovalTask: Task | null;
-  activeExecutionResult: BolnaExecutionResult | null;
+  activeExecutionResult: ExecutionResult | null;
   isExecutingWorkflow: boolean;
 
   // Event Operator Conversation State
@@ -47,7 +90,7 @@ interface EchoFrameContextType {
   setActiveTab: (tab: EchoFrameTab) => void;
   setSelectedProjectId: (id: string | null) => void;
   setActiveApprovalTask: (task: Task | null) => void;
-  setActiveExecutionResult: (res: BolnaExecutionResult | null) => void;
+  setActiveExecutionResult: (res: ExecutionResult | null) => void;
   setActiveAttendeeId: (id: string | null) => void;
   addAttendee: (projectId: string, attendeeData: Omit<EventAttendee, 'id' | 'badgeCode'>) => EventAttendee;
   updateAttendee: (projectId: string, attendee: EventAttendee) => void;
@@ -67,27 +110,120 @@ interface EchoFrameContextType {
   updateTaskStatus: (taskId: string, status: TaskStatus) => void;
   approveTask: (taskId: string, comments?: string, customTask?: Task) => Promise<void>;
   rejectTask: (taskId: string, reason: string) => void;
+  verifyTaskCompletion: (taskId: string, verifiedBy?: string) => void;
   addActivityLog: (item: Omit<ActivityLogItem, 'id' | 'timestamp'>) => void;
   executeWorkflowPlan: (plan: WorkflowPlan, createdProject?: Project | null) => Promise<void>;
-  triggerBolnaCall: (taskId: string | null, payload: BolnaCallPayload, agentName?: string) => Promise<BolnaExecutionResult>;
-  saveBolnaSettings: (settings: Partial<BolnaSettings>) => void;
+  saveSarvamSettings: (settings: Partial<SarvamSettings>) => void;
   saveSupabaseSettings: (settings: Partial<SupabaseSettings>) => void;
   resetToDefaultData: () => void;
+
+  // Incidents
+  createIncident: (
+    incidentData: Partial<Incident> & Pick<Incident, 'projectId' | 'title' | 'description'>
+  ) => Incident;
+  updateIncident: (incident: Incident) => void;
+  transitionIncidentStatus: (
+    incidentId: string,
+    nextStatus: IncidentStatus,
+    actor: string,
+    note?: string
+  ) => void;
+  addIncidentComment: (incidentId: string, actor: string, comment: string) => void;
+  addIncidentEvidence: (incidentId: string, evidenceItem: string, actor?: string) => void;
+
+  // Announcements
+  createAnnouncement: (
+    data: Partial<Announcement> & Pick<Announcement, 'projectId' | 'script'>
+  ) => Announcement;
+  updateAnnouncement: (announcement: Announcement) => void;
+  approveAnnouncement: (announcementId: string) => void;
+  markAnnouncementPlayed: (announcementId: string) => void;
+
+  // Q&A Moderation
+  submitQaQuestion: (
+    data: Partial<QaQuestion> & Pick<QaQuestion, 'projectId' | 'attendeeName' | 'questionText'>
+  ) => QaQuestion;
+  moderateQaQuestion: (
+    questionId: string,
+    status: QaQuestion['status'],
+    moderatorNote?: string
+  ) => void;
+  setQaPriority: (questionId: string, priority: QaQuestion['priority']) => void;
+
+  // Volunteers, Vendors, Speakers, Agenda
+  addVolunteer: (projectId: string, volunteerData: Omit<Volunteer, 'id'>) => Volunteer;
+  updateVolunteer: (projectId: string, volunteer: Volunteer) => void;
+  addVendor: (projectId: string, vendorData: Omit<Vendor, 'id'>) => Vendor;
+  updateVendor: (projectId: string, vendor: Vendor) => void;
+  addSpeaker: (projectId: string, speakerData: Omit<EventSpeaker, 'id'>) => EventSpeaker;
+  updateSpeaker: (projectId: string, speaker: EventSpeaker) => void;
+  updateAgendaItem: (projectId: string, item: AgendaItem) => void;
+  addAgendaItem: (projectId: string, itemData: Omit<AgendaItem, 'id'>) => AgendaItem;
+
+  // Operational Proposals (Human-in-the-loop Command Engine)
+  stageProposal: (
+    proposalData: Omit<OperationalProposal, 'id' | 'createdAt' | 'status'> & {
+      id?: string;
+      createdAt?: string;
+      status?: OperationalProposal['status'];
+    }
+  ) => OperationalProposal;
+  approveProposal: (proposalId: string, actor?: string) => void;
+  rejectProposal: (proposalId: string, reason?: string, actor?: string) => void;
 }
 
 const EchoFrameContext = createContext<EchoFrameContextType | undefined>(undefined);
+
+function formatShortTime(): string {
+  return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function sanitizeStoredAgents(rawAgents: any[]): Agent[] {
+  return rawAgents.map((raw) => {
+    const provider = raw?.voiceConfig?.provider === 'browser' ? 'browser' : 'sarvam';
+    const voiceId = String(raw?.voiceConfig?.voiceId || '');
+    const isValidVoiceId =
+      provider === 'browser' ||
+      /^[a-z]+_(en|hi|ta|te|kn|bn|mr)_[a-z]+$/i.test(voiceId);
+    return {
+      id: raw.id,
+      name: raw.name,
+      role: raw.role,
+      domain: raw.domain,
+      title: raw.title,
+      avatar: raw.avatar,
+      status: raw.status,
+      autonomyLevel: raw.autonomyLevel,
+      voiceConfig: {
+        ...(raw?.voiceConfig || {}),
+        provider,
+        voiceId: isValidVoiceId && voiceId ? voiceId : 'shubh_en_narration',
+      },
+      systemPrompt: raw.systemPrompt,
+      tools: raw.tools || [],
+      knowledgeDocs: raw.knowledgeDocs || [],
+      totalCallsCompleted: raw.totalCallsCompleted ?? 0,
+      totalTasksResolved: raw.totalTasksResolved ?? 0,
+      assignedProjectIds: raw.assignedProjectIds || [],
+    } as Agent;
+  });
+}
 
 export function EchoFrameProvider({ children }: { children: ReactNode }) {
   const [agents, setAgents] = useState<Agent[]>(INITIAL_AGENTS);
   const [projects, setProjects] = useState<Project[]>(INITIAL_PROJECTS);
   const [tasks, setTasks] = useState<Task[]>(INITIAL_TASKS);
   const [activityLogs, setActivityLogs] = useState<ActivityLogItem[]>(INITIAL_ACTIVITY_LOGS);
-  const [bolnaSettings, setBolnaSettingsState] = useState<BolnaSettings>(DEFAULT_BOLNA_SETTINGS);
+  const [incidents, setIncidents] = useState<Incident[]>(INITIAL_INCIDENTS);
+  const [announcements, setAnnouncements] = useState<Announcement[]>(INITIAL_ANNOUNCEMENTS);
+  const [qaQuestions, setQaQuestions] = useState<QaQuestion[]>(INITIAL_QA_QUESTIONS);
+  const [proposals, setProposals] = useState<OperationalProposal[]>(INITIAL_PROPOSALS);
+  const [sarvamSettings, setSarvamSettingsState] = useState<SarvamSettings>(DEFAULT_SARVAM_SETTINGS);
   const [supabaseSettings, setSupabaseSettingsState] = useState<SupabaseSettings>(DEFAULT_SUPABASE_SETTINGS);
   const [activeTab, setActiveTab] = useState<EchoFrameTab>('operator');
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>('proj-bharat-2026');
   const [activeApprovalTask, setActiveApprovalTask] = useState<Task | null>(null);
-  const [activeExecutionResult, setActiveExecutionResult] = useState<BolnaExecutionResult | null>(null);
+  const [activeExecutionResult, setActiveExecutionResult] = useState<ExecutionResult | null>(null);
   const [activeAttendeeId, setActiveAttendeeId] = useState<string | null>('att-1');
   const [isExecutingWorkflow, setIsExecutingWorkflow] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
@@ -96,6 +232,32 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
   const [eventBrief, setEventBrief] = useState<Partial<EventBrief> | null>(null);
   const [conversationMessages, setConversationMessages] = useState<ConversationMessage[]>([]);
   const [conversationPhase, setConversationPhase] = useState<ConversationPhase>('initial');
+
+  const activeProject = useMemo(
+    () => projects.find((p) => p.id === selectedProjectId) || projects[0],
+    [projects, selectedProjectId]
+  );
+
+  const conflicts = useMemo(
+    () => detectEventConflicts(activeProject, tasks, incidents),
+    [activeProject, tasks, incidents]
+  );
+
+  const syncToSupabase = useCallback(
+    async (table: string, payload: Record<string, any>) => {
+      if (!supabaseSettings.enabled || !supabaseSettings.url || !supabaseSettings.anonKey) {
+        return;
+      }
+      try {
+        const client = getSupabaseClient(supabaseSettings);
+        if (!client) return;
+        await client.from(table).upsert(payload);
+      } catch {
+        // Best-effort cloud sync; local state remains authoritative in browser
+      }
+    },
+    [supabaseSettings]
+  );
 
   const updateEventBrief = useCallback((updates: Partial<EventBrief>) => {
     setEventBrief((prev) => ({
@@ -109,35 +271,54 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
     setConversationMessages((prev) => [...prev, msg]);
   }, []);
 
-  // Hydrate from localStorage once on client and merge Think for Bharat 1.0
+  // Hydrate from localStorage once on client and merge Think for Bharat 1.0 defaults
   useEffect(() => {
     try {
       const storedAgents = localStorage.getItem('echoframe_agents');
       const storedProjects = localStorage.getItem('echoframe_projects');
       const storedTasks = localStorage.getItem('echoframe_tasks');
       const storedLogs = localStorage.getItem('echoframe_logs');
-      const storedBolna = localStorage.getItem('echoframe_bolna');
+      const storedIncidents = localStorage.getItem('echoframe_incidents');
+      const storedAnnouncements = localStorage.getItem('echoframe_announcements');
+      const storedQa = localStorage.getItem('echoframe_qa');
+      const storedProposals = localStorage.getItem('echoframe_proposals');
+      const storedSarvam = localStorage.getItem('echoframe_sarvam');
       const storedSupabase = localStorage.getItem('echoframe_supabase');
 
-      if (storedAgents) setAgents(JSON.parse(storedAgents));
+      if (storedAgents) {
+        setAgents(sanitizeStoredAgents(JSON.parse(storedAgents)));
+      }
 
       if (storedProjects) {
         const parsedProjects: Project[] = JSON.parse(storedProjects);
-        // Ensure Think for Bharat 1.0 is present with up-to-date attendees and venue data
         const bharatIndex = parsedProjects.findIndex((p) => p.id === 'proj-bharat-2026');
         const defaultBharat = INITIAL_PROJECTS.find((p) => p.id === 'proj-bharat-2026')!;
         if (bharatIndex === -1) {
           parsedProjects.unshift(defaultBharat);
         } else {
-          // Merge missing attendees or venue details
-          if (!parsedProjects[bharatIndex].attendees || parsedProjects[bharatIndex].attendees?.length === 0) {
-            parsedProjects[bharatIndex].attendees = defaultBharat.attendees;
+          const existing = parsedProjects[bharatIndex];
+          if (!existing.attendees || existing.attendees.length === 0) {
+            existing.attendees = defaultBharat.attendees;
           }
-          if (!parsedProjects[bharatIndex].venueDetails) {
-            parsedProjects[bharatIndex].venueDetails = defaultBharat.venueDetails;
+          if (!existing.venueDetails) {
+            existing.venueDetails = defaultBharat.venueDetails;
+          } else {
+            existing.venueDetails = {
+              ...defaultBharat.venueDetails,
+              ...existing.venueDetails,
+            };
           }
-          if (!parsedProjects[bharatIndex].faqs) {
-            parsedProjects[bharatIndex].faqs = defaultBharat.faqs;
+          if (!existing.faqs || existing.faqs.length === 0) {
+            existing.faqs = defaultBharat.faqs;
+          }
+          if (!existing.halls || existing.halls.length === 0) {
+            existing.halls = defaultBharat.halls;
+          }
+          if (!existing.volunteers || existing.volunteers.length === 0) {
+            existing.volunteers = defaultBharat.volunteers;
+          }
+          if (!existing.vendors || existing.vendors.length === 0) {
+            existing.vendors = defaultBharat.vendors;
           }
         }
         setProjects(parsedProjects);
@@ -147,24 +328,25 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
 
       if (storedTasks) {
         const parsedTasks: Task[] = JSON.parse(storedTasks);
-        const existingTbIds = new Set(parsedTasks.filter((t) => t.id?.startsWith('task-tb-')).map((t) => t.id));
+        const existingTbIds = new Set(
+          parsedTasks.filter((t) => t.id?.startsWith('task-tb-')).map((t) => t.id)
+        );
         const allTbTasks = INITIAL_TASKS.filter((t) => t.id?.startsWith('task-tb-'));
         const missingTbTasks = allTbTasks.filter((t) => !existingTbIds.has(t.id));
         if (missingTbTasks.length > 0) {
           parsedTasks.unshift(...missingTbTasks);
         }
         setTasks(parsedTasks);
-
       } else {
         setTasks(INITIAL_TASKS);
       }
 
       if (storedLogs) setActivityLogs(JSON.parse(storedLogs));
-      if (storedBolna) {
-        const parsed = JSON.parse(storedBolna);
-        setBolnaSettingsState(parsed);
-        bolnaService.updateSettings(parsed);
-      }
+      if (storedIncidents) setIncidents(JSON.parse(storedIncidents));
+      if (storedAnnouncements) setAnnouncements(JSON.parse(storedAnnouncements));
+      if (storedQa) setQaQuestions(JSON.parse(storedQa));
+      if (storedProposals) setProposals(JSON.parse(storedProposals));
+      if (storedSarvam) setSarvamSettingsState({ ...DEFAULT_SARVAM_SETTINGS, ...JSON.parse(storedSarvam) });
       if (storedSupabase) setSupabaseSettingsState(JSON.parse(storedSupabase));
     } catch (e) {
       console.warn('LocalStorage hydration error, using initial defaults:', e);
@@ -181,155 +363,205 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
       localStorage.setItem('echoframe_projects', JSON.stringify(projects));
       localStorage.setItem('echoframe_tasks', JSON.stringify(tasks));
       localStorage.setItem('echoframe_logs', JSON.stringify(activityLogs));
-      localStorage.setItem('echoframe_bolna', JSON.stringify(bolnaSettings));
+      localStorage.setItem('echoframe_incidents', JSON.stringify(incidents));
+      localStorage.setItem('echoframe_announcements', JSON.stringify(announcements));
+      localStorage.setItem('echoframe_qa', JSON.stringify(qaQuestions));
+      localStorage.setItem('echoframe_proposals', JSON.stringify(proposals));
+      localStorage.setItem('echoframe_sarvam', JSON.stringify(sarvamSettings));
       localStorage.setItem('echoframe_supabase', JSON.stringify(supabaseSettings));
     } catch (e) {
       console.warn('LocalStorage save error:', e);
     }
-  }, [agents, projects, tasks, activityLogs, bolnaSettings, supabaseSettings, isHydrated]);
+  }, [
+    agents,
+    projects,
+    tasks,
+    activityLogs,
+    incidents,
+    announcements,
+    qaQuestions,
+    proposals,
+    sarvamSettings,
+    supabaseSettings,
+    isHydrated,
+  ]);
 
-  const addActivityLog = useCallback((item: Omit<ActivityLogItem, 'id' | 'timestamp'>) => {
-    const newLog: ActivityLogItem = {
-      ...item,
-      id: `act-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      timestamp: 'Just now',
-    };
-    setActivityLogs((prev) => [newLog, ...prev.slice(0, 49)]);
-  }, []);
+  const addActivityLog = useCallback(
+    (item: Omit<ActivityLogItem, 'id' | 'timestamp'>) => {
+      const newLog: ActivityLogItem = {
+        ...item,
+        id: `act-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        timestamp: 'Just now',
+      };
+      setActivityLogs((prev) => [newLog, ...prev.slice(0, 99)]);
+      void syncToSupabase('activity_logs', {
+        id: newLog.id,
+        agent_id: newLog.agentId,
+        agent_name: newLog.agentName,
+        agent_role: newLog.agentRole,
+        domain: newLog.domain,
+        project_id: newLog.projectId || null,
+        project_title: newLog.projectTitle || null,
+        type: newLog.type,
+        message: newLog.message,
+        details: newLog.details || null,
+      });
+    },
+    [syncToSupabase]
+  );
 
-  const updateAgent = useCallback((updatedAgent: Agent) => {
-    setAgents((prev) => prev.map((a) => (a.id === updatedAgent.id ? updatedAgent : a)));
-    addActivityLog({
-      agentId: updatedAgent.id,
-      agentName: updatedAgent.name,
-      agentRole: updatedAgent.role,
-      domain: updatedAgent.domain,
-      type: 'agent_sync',
-      message: `Agent ${updatedAgent.name} configuration updated (Voice: ${updatedAgent.voiceConfig.voiceName}, Autonomy: ${updatedAgent.autonomyLevel}).`,
-    });
-  }, [addActivityLog]);
+  const updateAgent = useCallback(
+    (updatedAgent: Agent) => {
+      setAgents((prev) => prev.map((a) => (a.id === updatedAgent.id ? updatedAgent : a)));
+      addActivityLog({
+        agentId: updatedAgent.id,
+        agentName: updatedAgent.name,
+        agentRole: updatedAgent.role,
+        domain: updatedAgent.domain,
+        type: 'agent_sync',
+        message: `Agent ${updatedAgent.name} configuration updated (Voice: ${updatedAgent.voiceConfig.voiceName}, Autonomy: ${updatedAgent.autonomyLevel}).`,
+      });
+    },
+    [addActivityLog]
+  );
 
-  const createAgent = useCallback((agentData: Partial<Agent>): Agent => {
-    const newId = `agent-${Date.now().toString(36)}`;
-    const newAgent: Agent = {
-      id: newId,
-      name: agentData.name || 'New Specialized Agent',
-      role: agentData.role || 'custom',
-      domain: agentData.domain || 'shared',
-      title: agentData.title || 'AI Specialist',
-      avatar: agentData.avatar || '🤖',
-      status: 'idle',
-      autonomyLevel: agentData.autonomyLevel || 'require_approval',
-      voiceConfig: agentData.voiceConfig || {
-        provider: 'bolna',
-        voiceId: 'bolna-default',
-        voiceName: 'Bolna Natural',
-        pitch: 1.0,
-        speed: 1.0,
-        temperature: 0.3,
-      },
-      systemPrompt: agentData.systemPrompt || 'You are an EchoFrame specialized agent.',
-      tools: agentData.tools || [],
-      knowledgeDocs: agentData.knowledgeDocs || [],
-      bolnaAgentId: agentData.bolnaAgentId || `bolna_${newId}`,
-      bolnaSynced: true,
-      totalCallsCompleted: 0,
-      totalTasksResolved: 0,
-      assignedProjectIds: agentData.assignedProjectIds || [],
-    };
+  const createAgent = useCallback(
+    (agentData: Partial<Agent>): Agent => {
+      const newId = `agent-${Date.now().toString(36)}`;
+      const newAgent: Agent = {
+        id: newId,
+        name: agentData.name || 'New Specialized Agent',
+        role: agentData.role || 'custom',
+        domain: agentData.domain || 'shared',
+        title: agentData.title || 'AI Specialist',
+        avatar: agentData.avatar || '🤖',
+        status: 'idle',
+        autonomyLevel: agentData.autonomyLevel || 'require_approval',
+        voiceConfig: agentData.voiceConfig || {
+          provider: 'sarvam',
+          voiceId: sarvamSettings.defaultVoiceId || 'shubh_en_narration',
+          voiceName: 'Sarvam Natural',
+          language: sarvamSettings.defaultLanguage || 'en-IN',
+          pitch: 1.0,
+          speed: 1.0,
+          temperature: 0.3,
+        },
+        systemPrompt: agentData.systemPrompt || 'You are an EchoFrame specialized agent.',
+        tools: agentData.tools || [],
+        knowledgeDocs: agentData.knowledgeDocs || [],
+        totalCallsCompleted: 0,
+        totalTasksResolved: 0,
+        assignedProjectIds: agentData.assignedProjectIds || [],
+      };
 
-    setAgents((prev) => [newAgent, ...prev]);
-    addActivityLog({
-      agentId: newAgent.id,
-      agentName: newAgent.name,
-      agentRole: newAgent.role,
-      domain: newAgent.domain,
-      type: 'agent_sync',
-      message: `New agent ${newAgent.name} provisioned in Agent Studio.`,
-    });
-    return newAgent;
-  }, [addActivityLog]);
+      setAgents((prev) => [newAgent, ...prev]);
+      addActivityLog({
+        agentId: newAgent.id,
+        agentName: newAgent.name,
+        agentRole: newAgent.role,
+        domain: newAgent.domain,
+        type: 'agent_sync',
+        message: `New agent ${newAgent.name} provisioned in Agent Studio.`,
+      });
+      return newAgent;
+    },
+    [addActivityLog, sarvamSettings]
+  );
 
-  const createProject = useCallback((projectData: Partial<Project>): Project => {
-    const newId = `proj-${Date.now().toString(36)}`;
-    const newProject: Project = {
-      id: newId,
-      type: projectData.type || 'event',
-      title: projectData.title || 'New Untitled Project',
-      description: projectData.description || '',
-      date: projectData.date || 'TBD',
-      locationOrPlatform: projectData.locationOrPlatform || 'Main Stage / Studio',
-      status: 'planning',
-      assignedAgentIds: projectData.assignedAgentIds || [],
-      metrics: {
-        progressPercent: 10,
-        tasksTotal: 1,
-        tasksCompleted: 0,
-        speakersOrGuestsCount: (projectData.speakers?.length || projectData.guests?.length || 0),
-        registeredAttendeesCount: projectData.type === 'event' ? 50 : undefined,
-        callsMadeCount: 0,
-      },
-      speakers: projectData.speakers || [],
-      guests: projectData.guests || [],
-      agenda: projectData.agenda || [],
-      tags: projectData.tags || ['General'],
-    };
+  const createProject = useCallback(
+    (projectData: Partial<Project>): Project => {
+      const newId = `proj-${Date.now().toString(36)}`;
+      const newProject: Project = {
+        id: newId,
+        type: projectData.type || 'event',
+        title: projectData.title || 'New Untitled Project',
+        description: projectData.description || '',
+        date: projectData.date || 'TBD',
+        locationOrPlatform: projectData.locationOrPlatform || 'Main Stage / Studio',
+        status: 'planning',
+        assignedAgentIds: projectData.assignedAgentIds || [],
+        metrics: {
+          progressPercent: 10,
+          tasksTotal: 1,
+          tasksCompleted: 0,
+          speakersOrGuestsCount: projectData.speakers?.length || projectData.guests?.length || 0,
+          registeredAttendeesCount: projectData.type === 'event' ? 50 : undefined,
+          callsMadeCount: 0,
+        },
+        halls: projectData.halls || [],
+        speakers: projectData.speakers || [],
+        volunteers: projectData.volunteers || [],
+        vendors: projectData.vendors || [],
+        guests: projectData.guests || [],
+        agenda: projectData.agenda || [],
+        venueDetails: projectData.venueDetails,
+        faqs: projectData.faqs || [],
+        tags: projectData.tags || ['General'],
+      };
 
-    setProjects((prev) => [newProject, ...prev]);
-    addActivityLog({
-      agentId: 'system',
-      agentName: 'EchoFrame Orchestrator',
-      agentRole: 'scheduling_agenda',
-      domain: newProject.type,
-      projectId: newProject.id,
-      projectTitle: newProject.title,
-      type: 'task_created',
-      message: `Created new ${newProject.type.toUpperCase()}: "${newProject.title}".`,
-    });
-    return newProject;
-  }, [addActivityLog]);
+      setProjects((prev) => [newProject, ...prev]);
+      addActivityLog({
+        agentId: 'system',
+        agentName: 'EchoFrame Orchestrator',
+        agentRole: 'scheduling_agenda',
+        domain: newProject.type,
+        projectId: newProject.id,
+        projectTitle: newProject.title,
+        type: 'task_created',
+        message: `Created new ${newProject.type.toUpperCase()}: "${newProject.title}".`,
+      });
+      return newProject;
+    },
+    [addActivityLog]
+  );
 
   const updateProject = useCallback((updated: Project) => {
     setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
   }, []);
 
-  const addAttendee = useCallback((projectId: string, attendeeData: Omit<EventAttendee, 'id' | 'badgeCode'>): EventAttendee => {
-    const newId = `att-${Date.now()}`;
-    const badgeCode = `TB-${attendeeData.role.substring(0, 3).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
-    const newAttendee: EventAttendee = {
-      ...attendeeData,
-      id: newId,
-      badgeCode,
-    };
+  const addAttendee = useCallback(
+    (projectId: string, attendeeData: Omit<EventAttendee, 'id' | 'badgeCode'>): EventAttendee => {
+      const newId = `att-${Date.now()}`;
+      const badgeCode = `TB-${attendeeData.role.substring(0, 3).toUpperCase()}-${Math.floor(
+        100 + Math.random() * 900
+      )}`;
+      const newAttendee: EventAttendee = {
+        ...attendeeData,
+        id: newId,
+        badgeCode,
+      };
 
-    setProjects((prev) =>
-      prev.map((proj) => {
-        if (proj.id !== projectId) return proj;
-        const existingAttendees = proj.attendees || [];
-        return {
-          ...proj,
-          attendees: [newAttendee, ...existingAttendees],
-          metrics: {
-            ...proj.metrics,
-            registeredAttendeesCount: (proj.metrics.registeredAttendeesCount || 0) + 1,
-          },
-        };
-      })
-    );
+      setProjects((prev) =>
+        prev.map((proj) => {
+          if (proj.id !== projectId) return proj;
+          const existingAttendees = proj.attendees || [];
+          return {
+            ...proj,
+            attendees: [newAttendee, ...existingAttendees],
+            metrics: {
+              ...proj.metrics,
+              registeredAttendeesCount: (proj.metrics.registeredAttendeesCount || 0) + 1,
+            },
+          };
+        })
+      );
 
-    addActivityLog({
-      agentId: 'agent-atlas',
-      agentName: 'Atlas Reid',
-      agentRole: 'attendee_support',
-      domain: 'event',
-      projectId,
-      projectTitle: 'Think for Bharat 1.0',
-      type: 'task_created',
-      message: `Registered new attendee: ${newAttendee.name} (${newAttendee.role.toUpperCase()}) with badge ${newAttendee.badgeCode}. Personal AI companion activated.`,
-    });
+      const targetProj = projects.find((p) => p.id === projectId);
+      addActivityLog({
+        agentId: 'agent-atlas',
+        agentName: 'Atlas Reid',
+        agentRole: 'attendee_support',
+        domain: 'event',
+        projectId,
+        projectTitle: targetProj?.title || 'Event',
+        type: 'task_created',
+        message: `Registered new attendee: ${newAttendee.name} (${newAttendee.role.toUpperCase()}) with badge ${newAttendee.badgeCode}. Personal AI companion activated.`,
+      });
 
-    return newAttendee;
-  }, [addActivityLog]);
+      return newAttendee;
+    },
+    [addActivityLog, projects]
+  );
 
   const updateAttendee = useCallback((projectId: string, updatedAttendee: EventAttendee) => {
     setProjects((prev) =>
@@ -361,55 +593,85 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
-  const createTask = useCallback((taskData: Partial<Task>): Task => {
-    const newId = `task-${Date.now().toString(36)}`;
-    const assignedAgent = agents.find((a) => a.id === taskData.assignedAgentId) || agents[0];
-    const project = projects.find((p) => p.id === taskData.projectId) || projects[0];
+  const createTask = useCallback(
+    (taskData: Partial<Task>): Task => {
+      const newId = taskData.id || `task-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 5)}`;
+      const assignedAgent = agents.find((a) => a.id === taskData.assignedAgentId) || agents[0];
+      const project = projects.find((p) => p.id === taskData.projectId) || projects[0];
 
-    const newTask: Task = {
-      id: newId,
-      projectId: project.id,
-      projectTitle: project.title,
-      title: taskData.title || 'Autonomous Action Task',
-      description: taskData.description || '',
-      assignedAgentId: assignedAgent.id,
-      status: taskData.status || (taskData.requiresApproval ? 'awaiting_approval' : 'in_progress'),
-      priority: taskData.priority || 'medium',
-      createdAt: 'Just now',
-      requiresApproval: taskData.requiresApproval ?? false,
-      approvalStatus: taskData.requiresApproval ? 'pending' : undefined,
-      actionPayload: taskData.actionPayload,
-      executionLog: [
-        { timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), message: `Task initialized and assigned to ${assignedAgent.name}.`, level: 'info' }
-      ],
-      bolnaExecutionId: taskData.bolnaExecutionId,
-    };
+      const newTask: Task = {
+        id: newId,
+        projectId: project?.id || taskData.projectId || 'proj-bharat-2026',
+        projectTitle: project?.title || taskData.projectTitle || 'Event Operations',
+        title: taskData.title || 'Autonomous Action Task',
+        description: taskData.description || '',
+        assignedAgentId: assignedAgent?.id || 'agent-chronos',
+        status: taskData.status || (taskData.requiresApproval ? 'awaiting_approval' : 'in_progress'),
+        lifecycleState:
+          taskData.lifecycleState ||
+          (taskData.requiresApproval ? 'awaiting_approval' : 'executing'),
+        dependsOn: taskData.dependsOn,
+        priority: taskData.priority || 'medium',
+        createdAt: taskData.createdAt || 'Just now',
+        dueDate: taskData.dueDate,
+        assignedPersonId: taskData.assignedPersonId,
+        assignedPersonName: taskData.assignedPersonName,
+        assignedTeam: taskData.assignedTeam,
+        hall: taskData.hall,
+        completionVerified: taskData.completionVerified,
+        verifiedBy: taskData.verifiedBy,
+        requiresApproval: taskData.requiresApproval ?? false,
+        approvalStatus: taskData.requiresApproval ? 'pending' : taskData.approvalStatus,
+        actionPayload: taskData.actionPayload,
+        executionLog: taskData.executionLog || [
+          {
+            timestamp: formatShortTime(),
+            message: `Task initialized and assigned to ${assignedAgent?.name || 'Operations Agent'}.`,
+            level: 'info',
+          },
+        ],
+      };
 
-    setTasks((prev) => [newTask, ...prev]);
-    addActivityLog({
-      agentId: assignedAgent.id,
-      agentName: assignedAgent.name,
-      agentRole: assignedAgent.role,
-      domain: assignedAgent.domain,
-      projectId: project.id,
-      projectTitle: project.title,
-      type: taskData.requiresApproval ? 'approval_requested' : 'task_created',
-      message: taskData.requiresApproval
-        ? `Approval requested: "${newTask.title}" for ${assignedAgent.name}`
-        : `New task assigned to ${assignedAgent.name}: "${newTask.title}"`,
-    });
-    return newTask;
-  }, [agents, projects, addActivityLog]);
+      setTasks((prev) => [newTask, ...prev]);
+      addActivityLog({
+        agentId: assignedAgent?.id || 'system',
+        agentName: assignedAgent?.name || 'EchoFrame Agent',
+        agentRole: assignedAgent?.role || 'custom',
+        domain: assignedAgent?.domain || 'event',
+        projectId: newTask.projectId,
+        projectTitle: newTask.projectTitle,
+        type: newTask.requiresApproval ? 'approval_requested' : 'task_created',
+        message: newTask.requiresApproval
+          ? `Approval requested: "${newTask.title}" for ${assignedAgent?.name || 'Agent'}`
+          : `New task assigned to ${assignedAgent?.name || 'Agent'}: "${newTask.title}"`,
+      });
+      return newTask;
+    },
+    [agents, projects, addActivityLog]
+  );
 
   const updateTaskStatus = useCallback((taskId: string, status: TaskStatus) => {
     setTasks((prev) =>
       prev.map((t) => {
         if (t.id !== taskId) return t;
-        const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        const newLog = [...t.executionLog, { timestamp: now, message: `Status updated to ${status}.`, level: 'info' as const }];
+        const now = formatShortTime();
+        const newLog = [
+          ...t.executionLog,
+          { timestamp: now, message: `Status updated to ${status}.`, level: 'info' as const },
+        ];
         return {
           ...t,
           status,
+          lifecycleState:
+            status === 'completed'
+              ? 'succeeded'
+              : status === 'failed'
+              ? 'failed'
+              : status === 'awaiting_approval'
+              ? 'awaiting_approval'
+              : status === 'in_progress'
+              ? 'executing'
+              : 'planned',
           completedAt: status === 'completed' ? 'Just now' : t.completedAt,
           executionLog: newLog,
         };
@@ -421,75 +683,46 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
     setTasks((prev) => prev.map((t) => (t.id === updatedTask.id ? updatedTask : t)));
   }, []);
 
-  const triggerBolnaCall = useCallback(
-    async (taskId: string | null, payload: BolnaCallPayload, agentName = 'Agent'): Promise<BolnaExecutionResult> => {
-      // Find agent
-      const agent = agents.find((a) => a.id === payload.agent_id) || agents[0];
-
-      // Mark agent as in_call
-      setAgents((prev) =>
-        prev.map((a) => (a.id === agent.id ? { ...a, status: 'in_call' } : a))
+  const verifyTaskCompletion = useCallback(
+    (taskId: string, verifiedBy = 'Event Director') => {
+      const target = tasks.find((t) => t.id === taskId);
+      const now = formatShortTime();
+      setTasks((prev) =>
+        prev.map((t) => {
+          if (t.id !== taskId) return t;
+          return {
+            ...t,
+            status: 'completed',
+            lifecycleState: 'succeeded',
+            completedAt: t.completedAt || 'Just now',
+            completionVerified: true,
+            verifiedBy,
+            executionLog: [
+              ...t.executionLog,
+              {
+                timestamp: now,
+                message: `Task completion verified by ${verifiedBy}.`,
+                level: 'success' as const,
+              },
+            ],
+          };
+        })
       );
 
-      addActivityLog({
-        agentId: agent.id,
-        agentName: agent.name,
-        agentRole: agent.role,
-        domain: agent.domain,
-        type: 'call_started',
-        message: `Dispatching Bolna voice call to ${payload.recipient_phone_number} (${payload.recipient_name || 'Speaker/Guest'}).`,
-      });
-
-      // Execute via Bolna service
-      const result = await bolnaService.triggerCall(payload, agent.name);
-
-      // Restore agent status and increment metrics
-      setAgents((prev) =>
-        prev.map((a) =>
-          a.id === agent.id
-            ? {
-                ...a,
-                status: 'active',
-                totalCallsCompleted: a.totalCallsCompleted + 1,
-              }
-            : a
-        )
-      );
-
-      // If associated with a task, update task
-      if (taskId) {
-        setTasks((prev) =>
-          prev.map((t) => {
-            if (t.id !== taskId) return t;
-            const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            return {
-              ...t,
-              status: 'completed',
-              completedAt: 'Just now',
-              bolnaExecutionId: result.execution_id,
-              executionLog: [
-                ...t.executionLog,
-                { timestamp: now, message: `Bolna call successfully executed. ID: ${result.execution_id}. Duration: ${result.call_duration_seconds}s.`, level: 'success' },
-              ],
-            };
-          })
-        );
+      if (target) {
+        addActivityLog({
+          agentId: target.assignedAgentId,
+          agentName: verifiedBy,
+          agentRole: 'scheduling_agenda',
+          domain: 'event',
+          projectId: target.projectId,
+          projectTitle: target.projectTitle,
+          type: 'approval_granted',
+          message: `Verified task completion: "${target.title}".`,
+        });
       }
-
-      addActivityLog({
-        agentId: agent.id,
-        agentName: agent.name,
-        agentRole: agent.role,
-        domain: agent.domain,
-        type: 'call_completed',
-        message: `Bolna call completed with ${payload.recipient_name || payload.recipient_phone_number}. Sentiment: ${result.sentiment || 'positive'}.`,
-        details: result.summary,
-      });
-
-      setActiveExecutionResult(result);
-      return result;
     },
-    [agents, addActivityLog]
+    [tasks, addActivityLog]
   );
 
   const approveTask = useCallback(
@@ -507,8 +740,8 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
             task,
             allTasks: tasks,
             supervisorComments: comments,
-            overrideApiKey: bolnaSettings.apiKey || undefined,
-            overrideSandbox: bolnaSettings.sandboxMode,
+            overrideApiKey: sarvamSettings.apiKey || undefined,
+            overrideSandbox: sarvamSettings.sandboxMode,
           }),
         });
 
@@ -521,13 +754,11 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
 
         const updatedServerTask: Task = data.task;
 
-        // Update task list with the server-verified execution outcome
         setTasks((prev) =>
           prev.map((t) => {
             if (t.id === taskId) {
               return updatedServerTask;
             }
-            // Check if any blocked tasks were waiting for this prerequisite task
             if (t.dependsOn?.includes(taskId) && t.status === 'backlog') {
               return {
                 ...t,
@@ -536,7 +767,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
                 executionLog: [
                   ...t.executionLog,
                   {
-                    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                    timestamp: formatShortTime(),
                     message: `Prerequisite task "${task.title}" succeeded. Task unblocked and queued.`,
                     level: 'info' as const,
                   },
@@ -551,7 +782,6 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
           setActiveExecutionResult(data.execution);
         }
 
-        // Celebrate approval success
         try {
           confetti({
             particleCount: 50,
@@ -559,8 +789,8 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
             origin: { y: 0.7 },
             colors: ['#10b981', '#059669', '#34d399', '#ffffff'],
           });
-        } catch (e) {
-          // ignore
+        } catch {
+          // ignore confetti errors in headless environments
         }
 
         addActivityLog({
@@ -571,7 +801,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
           projectId: task.projectId,
           projectTitle: task.projectTitle,
           type: 'approval_granted',
-          message: `Approved: "${task.title}". Executed via ${data.isSandbox ? '[SANDBOX]' : '[BOLNA CLOUD]'}.`,
+          message: `Approved: "${task.title}". Executed via ${data.isSandbox ? '[SANDBOX]' : '[SARVAM CLOUD]'}.`,
         });
 
         setActiveApprovalTask(null);
@@ -579,7 +809,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         alert(`Network error approving task: ${err.message}`);
       }
     },
-    [tasks, agents, bolnaSettings, addActivityLog]
+    [tasks, agents, sarvamSettings, addActivityLog]
   );
 
   const rejectTask = useCallback(
@@ -588,7 +818,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
       if (!task) return;
 
       const agent = agents.find((a) => a.id === task.assignedAgentId);
-      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const now = formatShortTime();
 
       setTasks((prev) =>
         prev.map((t) => {
@@ -601,7 +831,11 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
             rejectionReason: reason,
             executionLog: [
               ...t.executionLog,
-              { timestamp: now, message: `Action rejected by human supervisor: "${reason}". Rollback initiated.`, level: 'warning' },
+              {
+                timestamp: now,
+                message: `Action rejected by human supervisor: "${reason}". Rollback initiated.`,
+                level: 'warning',
+              },
             ],
           };
         })
@@ -627,7 +861,6 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
     async (plan: WorkflowPlan, createdProject?: Project | null) => {
       setIsExecutingWorkflow(true);
 
-      // If a new project was created by the orchestrator, register it in projects list
       if (createdProject && !projects.some((p) => p.id === createdProject.id)) {
         setProjects((prev) => [createdProject, ...prev]);
       }
@@ -643,12 +876,11 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         message: `Initiating multi-agent workflow: "${plan.summary}" with ${plan.steps.length} coordinated agent actions.`,
       });
 
-      // Spawn tasks for each step with dependencies and lifecycle states
       for (const step of plan.steps) {
         const agent = agents.find((a) => a.id === step.agentId) || agents[0];
         const isBlockedByPrereq = Boolean(step.dependsOn && step.dependsOn.length > 0);
-        
-        const taskStatus = step.requiresHumanApproval
+
+        const taskStatus: TaskStatus = step.requiresHumanApproval
           ? 'awaiting_approval'
           : isBlockedByPrereq
           ? 'backlog'
@@ -670,13 +902,12 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
           priority: step.requiresHumanApproval ? 'high' : 'medium',
           requiresApproval: step.requiresHumanApproval,
           status: taskStatus,
-          lifecycleState: lifecycleState as any,
+          lifecycleState,
           dependsOn: step.dependsOn || [],
           actionPayload: {
             actionType: step.actionType === 'voice_call' ? 'voice_call' : 'database_update',
-            recipient: step.actionType === 'voice_call' ? 'Dr. Marcus Vance' : plan.projectTitle,
-            phone: step.actionType === 'voice_call' ? '+1 (415) 555-0198' : undefined,
-            bolnaAgentId: agent.bolnaAgentId,
+            recipient: step.actionType === 'voice_call' ? 'Speaker / Guest Coordinator' : plan.projectTitle,
+            phone: step.actionType === 'voice_call' ? '+91 98100 44211' : undefined,
             messageContent: step.description,
           },
         });
@@ -694,9 +925,9 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
       const isPodcast = (brief.type || '').toLowerCase().includes('podcast');
       const domain = isPodcast ? 'podcast' : 'event';
       const projectId = `proj-${Date.now().toString(36)}`;
-      const projectTitle = brief.name || (domain === 'podcast' ? 'New Podcast Series' : 'New AI Conference 2026');
+      const projectTitle =
+        brief.name || (domain === 'podcast' ? 'New Podcast Series' : 'New AI Conference 2026');
 
-      // 1. Gather assigned agents
       let assignedAgentIds: string[] = [];
       if (agentSuggestions && agentSuggestions.length > 0) {
         assignedAgentIds = agentSuggestions.map((a: any) => a.agentId).filter(Boolean);
@@ -707,12 +938,15 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
           .map((a) => a.id);
       }
 
-      // 2. Create the Project
       const newProject: Project = {
         id: projectId,
         type: domain,
         title: projectTitle,
-        description: brief.description || `Event planned via EchoFrame AI Operator. ${brief.expectedAttendance ? `${brief.expectedAttendance} expected attendees.` : ''}`,
+        description:
+          brief.description ||
+          `Event planned via EchoFrame AI Operator. ${
+            brief.expectedAttendance ? `${brief.expectedAttendance} expected attendees.` : ''
+          }`,
         date: brief.date || 'Upcoming 2026',
         locationOrPlatform: brief.venue || (domain === 'podcast' ? 'Studio & Remote Feeds' : 'Main Venue'),
         status: 'active',
@@ -725,19 +959,22 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
           registeredAttendeesCount: brief.expectedAttendance || 500,
           callsMadeCount: 0,
         },
+        halls: [],
+        speakers: [],
+        volunteers: [],
+        vendors: [],
+        agenda: [],
         tags: [domain.toUpperCase(), 'AI Operator', 'EchoFrame Live'],
       };
 
       setProjects((prev) => [newProject, ...prev]);
       setSelectedProjectId(newProject.id);
 
-      // 3. Create Tasks
-      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
       if (proposedTasks && proposedTasks.length > 0) {
         for (let i = 0; i < proposedTasks.length; i++) {
           const pt = proposedTasks[i];
-          const matchedAgent = agents.find((a) => a.role === pt.agentRole || a.id === pt.agentId) || agents[0];
+          const matchedAgent =
+            agents.find((a) => a.role === pt.agentRole || a.id === pt.agentId) || agents[0];
           const isApproval = pt.requiresApproval ?? (i === 1 || pt.actionType === 'voice_call');
 
           createTask({
@@ -754,14 +991,12 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
             actionPayload: {
               actionType: pt.actionType === 'voice_call' ? 'voice_call' : 'database_update',
               recipient: pt.actionType === 'voice_call' ? 'Keynote Coordinator' : projectTitle,
-              phone: pt.actionType === 'voice_call' ? '+1 (415) 555-0198' : undefined,
-              bolnaAgentId: matchedAgent.bolnaAgentId,
+              phone: pt.actionType === 'voice_call' ? '+91 98100 44211' : undefined,
               messageContent: pt.description,
             },
           });
         }
       } else {
-        // Fallback default tasks
         const defaultRole1 = domain === 'podcast' ? 'guest_coordination' : 'speaker_coordination';
         const defaultRole2 = domain === 'podcast' ? 'research_briefing' : 'scheduling_agenda';
         const agent1 = agents.find((a) => a.role === defaultRole1) || agents[0];
@@ -771,8 +1006,14 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
           id: `task-${Date.now()}-1`,
           projectId: newProject.id,
           projectTitle: newProject.title,
-          title: domain === 'podcast' ? 'Conduct Remote Guest Soundcheck Call' : 'Outbound Speaker Confirmation Phone Call',
-          description: domain === 'podcast' ? 'Test guest microphone and headphones via Bolna telephony.' : 'Call keynote speakers to confirm stage timing and A/V requirements.',
+          title:
+            domain === 'podcast'
+              ? 'Conduct Remote Guest Soundcheck Briefing'
+              : 'Outbound Speaker Confirmation Briefing',
+          description:
+            domain === 'podcast'
+              ? 'Test guest microphone and headphones via Sarvam voice briefing.'
+              : 'Contact keynote speakers to confirm stage timing and A/V requirements.',
           priority: 'high',
           status: 'awaiting_approval',
           lifecycleState: 'awaiting_approval',
@@ -781,8 +1022,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
           actionPayload: {
             actionType: 'voice_call',
             recipient: 'VIP Guest',
-            phone: '+1 (415) 555-0198',
-            bolnaAgentId: agent1.bolnaAgentId,
+            phone: '+91 98100 44211',
             messageContent: 'Speaker confirmation and stage requirements check.',
           },
         });
@@ -791,8 +1031,14 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
           id: `task-${Date.now()}-2`,
           projectId: newProject.id,
           projectTitle: newProject.title,
-          title: domain === 'podcast' ? 'Assemble Episode Research Dossier' : 'Finalize Master Stage Run-of-Show',
-          description: domain === 'podcast' ? 'Generate contrarian questions and background research.' : 'Balance stage drift, intermission buffers, and A/V cues.',
+          title:
+            domain === 'podcast'
+              ? 'Assemble Episode Research Dossier'
+              : 'Finalize Master Stage Run-of-Show',
+          description:
+            domain === 'podcast'
+              ? 'Generate contrarian questions and background research.'
+              : 'Balance stage drift, intermission buffers, and A/V cues.',
           priority: 'medium',
           status: 'in_progress',
           lifecycleState: 'executing',
@@ -812,7 +1058,6 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         message: `Plan converted to live operations for "${newProject.title}". Agents assigned and tasks queued.`,
       });
 
-      // Celebrate!
       try {
         confetti({
           particleCount: 80,
@@ -820,7 +1065,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
           origin: { y: 0.6 },
           colors: ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#3b82f6'],
         });
-      } catch (e) {
+      } catch {
         // ignore
       }
 
@@ -832,12 +1077,718 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
     [agents, createTask, addActivityLog]
   );
 
-  const saveBolnaSettings = useCallback((newSettings: Partial<BolnaSettings>) => {
-    setBolnaSettingsState((prev) => {
-      const merged = { ...prev, ...newSettings };
-      bolnaService.updateSettings(merged);
-      return merged;
-    });
+  // --- Incidents ---
+  const createIncident = useCallback(
+    (
+      incidentData: Partial<Incident> & Pick<Incident, 'projectId' | 'title' | 'description'>
+    ): Incident => {
+      const proj = projects.find((p) => p.id === incidentData.projectId);
+      const newIncident: Incident = {
+        id: incidentData.id || `inc-${Date.now().toString(36)}`,
+        projectId: incidentData.projectId,
+        projectTitle: incidentData.projectTitle || proj?.title || 'Event Operations',
+        title: incidentData.title,
+        description: incidentData.description,
+        category: incidentData.category || 'other',
+        severity: incidentData.severity || 'medium',
+        location: incidentData.location || 'Main Venue',
+        hallId: incidentData.hallId,
+        relatedSessionId: incidentData.relatedSessionId,
+        relatedSessionTitle: incidentData.relatedSessionTitle,
+        responsiblePersonId: incidentData.responsiblePersonId,
+        responsiblePersonName: incidentData.responsiblePersonName,
+        createdAt: incidentData.createdAt || 'Just now',
+        deadline: incidentData.deadline,
+        status: incidentData.status || 'REPORTED',
+        evidence: incidentData.evidence || [],
+        resolutionNotes: incidentData.resolutionNotes,
+        sourceTranscript: incidentData.sourceTranscript,
+        history: incidentData.history || [
+          {
+            timestamp: formatShortTime(),
+            actor: incidentData.responsiblePersonName || 'Operations Desk',
+            action: 'Incident reported',
+            details: incidentData.description,
+          },
+        ],
+      };
+
+      setIncidents((prev) => [newIncident, ...prev]);
+      addActivityLog({
+        agentId: 'agent-chronos',
+        agentName: 'Chronos Webb',
+        agentRole: 'scheduling_agenda',
+        domain: 'event',
+        projectId: newIncident.projectId,
+        projectTitle: newIncident.projectTitle,
+        type: 'incident_updated',
+        message: `New ${newIncident.severity.toUpperCase()} incident logged: "${newIncident.title}" at ${newIncident.location}.`,
+      });
+      void syncToSupabase('incidents', {
+        id: newIncident.id,
+        project_id: newIncident.projectId,
+        title: newIncident.title,
+        description: newIncident.description,
+        category: newIncident.category,
+        severity: newIncident.severity,
+        location: newIncident.location,
+        hall_id: newIncident.hallId || null,
+        related_session_id: newIncident.relatedSessionId || null,
+        responsible_person_id: newIncident.responsiblePersonId || null,
+        responsible_person_name: newIncident.responsiblePersonName || null,
+        status: newIncident.status,
+        evidence: newIncident.evidence,
+        resolution_notes: newIncident.resolutionNotes || null,
+        source_transcript: newIncident.sourceTranscript || null,
+        history: newIncident.history,
+      });
+      return newIncident;
+    },
+    [projects, addActivityLog, syncToSupabase]
+  );
+
+  const updateIncident = useCallback(
+    (updated: Incident) => {
+      setIncidents((prev) => prev.map((inc) => (inc.id === updated.id ? updated : inc)));
+      void syncToSupabase('incidents', {
+        id: updated.id,
+        project_id: updated.projectId,
+        title: updated.title,
+        description: updated.description,
+        category: updated.category,
+        severity: updated.severity,
+        location: updated.location,
+        hall_id: updated.hallId || null,
+        related_session_id: updated.relatedSessionId || null,
+        responsible_person_id: updated.responsiblePersonId || null,
+        responsible_person_name: updated.responsiblePersonName || null,
+        status: updated.status,
+        evidence: updated.evidence,
+        resolution_notes: updated.resolutionNotes || null,
+        source_transcript: updated.sourceTranscript || null,
+        history: updated.history,
+      });
+    },
+    [syncToSupabase]
+  );
+
+  const transitionIncidentStatus = useCallback(
+    (incidentId: string, nextStatus: IncidentStatus, actor: string, note?: string) => {
+      const target = incidents.find((inc) => inc.id === incidentId);
+      const now = formatShortTime();
+
+      setIncidents((prev) =>
+        prev.map((inc) => {
+          if (inc.id !== incidentId) return inc;
+          return {
+            ...inc,
+            status: nextStatus,
+            resolutionNotes:
+              nextStatus === 'RESOLVED' || nextStatus === 'VERIFIED'
+                ? note || inc.resolutionNotes
+                : inc.resolutionNotes,
+            history: [
+              ...inc.history,
+              {
+                timestamp: now,
+                actor,
+                action: `Status changed to ${nextStatus}`,
+                details: note,
+              },
+            ],
+          };
+        })
+      );
+
+      if (target) {
+        addActivityLog({
+          agentId: 'agent-chronos',
+          agentName: actor,
+          agentRole: 'scheduling_agenda',
+          domain: 'event',
+          projectId: target.projectId,
+          projectTitle: target.projectTitle,
+          type: 'incident_updated',
+          message: `Incident "${target.title}" transitioned to ${nextStatus}.`,
+          details: note,
+        });
+      }
+    },
+    [incidents, addActivityLog]
+  );
+
+  const addIncidentComment = useCallback(
+    (incidentId: string, actor: string, comment: string) => {
+      const now = formatShortTime();
+      setIncidents((prev) =>
+        prev.map((inc) => {
+          if (inc.id !== incidentId) return inc;
+          return {
+            ...inc,
+            history: [
+              ...inc.history,
+              {
+                timestamp: now,
+                actor,
+                action: 'Added note',
+                details: comment,
+              },
+            ],
+          };
+        })
+      );
+    },
+    []
+  );
+
+  const addIncidentEvidence = useCallback(
+    (incidentId: string, evidenceItem: string, actor = 'Operations Staff') => {
+      const now = formatShortTime();
+      setIncidents((prev) =>
+        prev.map((inc) => {
+          if (inc.id !== incidentId) return inc;
+          return {
+            ...inc,
+            evidence: [...inc.evidence, evidenceItem],
+            history: [
+              ...inc.history,
+              {
+                timestamp: now,
+                actor,
+                action: 'Attached evidence',
+                details: evidenceItem,
+              },
+            ],
+          };
+        })
+      );
+    },
+    []
+  );
+
+  // --- Announcements ---
+  const createAnnouncement = useCallback(
+    (data: Partial<Announcement> & Pick<Announcement, 'projectId' | 'script'>): Announcement => {
+      const newAnnouncement: Announcement = {
+        id: data.id || `ann-${Date.now().toString(36)}`,
+        projectId: data.projectId,
+        hallId: data.hallId,
+        hallName: data.hallName || 'Main Stage',
+        sessionId: data.sessionId,
+        sessionTitle: data.sessionTitle,
+        type: data.type || 'custom',
+        language: data.language || sarvamSettings.defaultLanguage || 'en-IN',
+        voiceId: data.voiceId || sarvamSettings.defaultVoiceId || 'aditi_en_stories',
+        script: data.script,
+        status: data.status || 'draft',
+        createdAt: data.createdAt || 'Just now',
+        approvedAt: data.approvedAt,
+        playedAt: data.playedAt,
+        sourceProposalId: data.sourceProposalId,
+      };
+      setAnnouncements((prev) => [newAnnouncement, ...prev]);
+      void syncToSupabase('announcements', {
+        id: newAnnouncement.id,
+        project_id: newAnnouncement.projectId,
+        hall_id: newAnnouncement.hallId || null,
+        hall_name: newAnnouncement.hallName || null,
+        session_id: newAnnouncement.sessionId || null,
+        session_title: newAnnouncement.sessionTitle || null,
+        type: newAnnouncement.type,
+        language: newAnnouncement.language,
+        voice_id: newAnnouncement.voiceId,
+        script: newAnnouncement.script,
+        status: newAnnouncement.status,
+      });
+      return newAnnouncement;
+    },
+    [sarvamSettings, syncToSupabase]
+  );
+
+  const updateAnnouncement = useCallback((updated: Announcement) => {
+    setAnnouncements((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+  }, []);
+
+  const approveAnnouncement = useCallback(
+    (announcementId: string) => {
+      const target = announcements.find((a) => a.id === announcementId);
+      const now = formatShortTime();
+      setAnnouncements((prev) =>
+        prev.map((a) =>
+          a.id === announcementId ? { ...a, status: 'approved', approvedAt: now } : a
+        )
+      );
+      if (target) {
+        addActivityLog({
+          agentId: 'agent-nova',
+          agentName: 'Nova Thorne',
+          agentRole: 'stage_hosting_mc',
+          domain: 'event',
+          projectId: target.projectId,
+          type: 'approval_granted',
+          message: `Stage Host announcement approved (${target.language} • ${target.hallName || 'Main Stage'}).`,
+        });
+      }
+    },
+    [announcements, addActivityLog]
+  );
+
+  const markAnnouncementPlayed = useCallback(
+    (announcementId: string) => {
+      const target = announcements.find((a) => a.id === announcementId);
+      const now = formatShortTime();
+      setAnnouncements((prev) =>
+        prev.map((a) =>
+          a.id === announcementId
+            ? { ...a, status: 'played', approvedAt: a.approvedAt || now, playedAt: now }
+            : a
+        )
+      );
+      if (target) {
+        addActivityLog({
+          agentId: 'agent-nova',
+          agentName: 'Nova Thorne',
+          agentRole: 'stage_hosting_mc',
+          domain: 'event',
+          projectId: target.projectId,
+          type: 'announcement_played',
+          message: `Broadcast played in ${target.hallName || 'Main Stage'} (${target.language}).`,
+          details: target.script.slice(0, 140),
+        });
+      }
+    },
+    [announcements, addActivityLog]
+  );
+
+  // --- Q&A Moderation ---
+  const submitQaQuestion = useCallback(
+    (
+      data: Partial<QaQuestion> & Pick<QaQuestion, 'projectId' | 'attendeeName' | 'questionText'>
+    ): QaQuestion => {
+      const newQ: QaQuestion = {
+        id: data.id || `qa-${Date.now().toString(36)}`,
+        projectId: data.projectId,
+        sessionId: data.sessionId,
+        sessionTitle: data.sessionTitle,
+        attendeeName: data.attendeeName,
+        questionText: data.questionText,
+        category: data.category || 'General',
+        duplicateGroupId: data.duplicateGroupId,
+        similarCount: data.similarCount ?? 1,
+        status: data.status || 'pending',
+        priority: data.priority || 'normal',
+        createdAt: data.createdAt || 'Just now',
+        moderatorNote: data.moderatorNote,
+      };
+      setQaQuestions((prev) => [newQ, ...prev]);
+      return newQ;
+    },
+    []
+  );
+
+  const moderateQaQuestion = useCallback(
+    (questionId: string, status: QaQuestion['status'], moderatorNote?: string) => {
+      setQaQuestions((prev) =>
+        prev.map((q) =>
+          q.id === questionId
+            ? {
+                ...q,
+                status,
+                moderatorNote: moderatorNote !== undefined ? moderatorNote : q.moderatorNote,
+              }
+            : q
+        )
+      );
+    },
+    []
+  );
+
+  const setQaPriority = useCallback((questionId: string, priority: QaQuestion['priority']) => {
+    setQaQuestions((prev) =>
+      prev.map((q) => (q.id === questionId ? { ...q, priority } : q))
+    );
+  }, []);
+
+  // --- Volunteers, Vendors, Speakers, Agenda ---
+  const addVolunteer = useCallback(
+    (projectId: string, volunteerData: Omit<Volunteer, 'id'>): Volunteer => {
+      const newVolunteer: Volunteer = {
+        ...volunteerData,
+        id: `vol-${Date.now().toString(36)}`,
+      };
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? { ...p, volunteers: [newVolunteer, ...(p.volunteers || [])] }
+            : p
+        )
+      );
+      return newVolunteer;
+    },
+    []
+  );
+
+  const updateVolunteer = useCallback((projectId: string, volunteer: Volunteer) => {
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              volunteers: (p.volunteers || []).map((v) =>
+                v.id === volunteer.id ? volunteer : v
+              ),
+            }
+          : p
+      )
+    );
+  }, []);
+
+  const addVendor = useCallback(
+    (projectId: string, vendorData: Omit<Vendor, 'id'>): Vendor => {
+      const newVendor: Vendor = {
+        ...vendorData,
+        id: `ven-${Date.now().toString(36)}`,
+      };
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId ? { ...p, vendors: [newVendor, ...(p.vendors || [])] } : p
+        )
+      );
+      return newVendor;
+    },
+    []
+  );
+
+  const updateVendor = useCallback((projectId: string, vendor: Vendor) => {
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              vendors: (p.vendors || []).map((v) => (v.id === vendor.id ? vendor : v)),
+            }
+          : p
+      )
+    );
+  }, []);
+
+  const addSpeaker = useCallback(
+    (projectId: string, speakerData: Omit<EventSpeaker, 'id'>): EventSpeaker => {
+      const newSpeaker: EventSpeaker = {
+        ...speakerData,
+        id: `spk-${Date.now().toString(36)}`,
+      };
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                speakers: [newSpeaker, ...(p.speakers || [])],
+                metrics: {
+                  ...p.metrics,
+                  speakersOrGuestsCount: (p.speakers?.length || 0) + 1,
+                },
+              }
+            : p
+        )
+      );
+      return newSpeaker;
+    },
+    []
+  );
+
+  const updateSpeaker = useCallback((projectId: string, speaker: EventSpeaker) => {
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              speakers: (p.speakers || []).map((s) =>
+                s.id === speaker.id ? speaker : s
+              ),
+            }
+          : p
+      )
+    );
+  }, []);
+
+  const updateAgendaItem = useCallback((projectId: string, item: AgendaItem) => {
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              agenda: (p.agenda || []).map((a) => (a.id === item.id ? item : a)),
+            }
+          : p
+      )
+    );
+  }, []);
+
+  const addAgendaItem = useCallback(
+    (projectId: string, itemData: Omit<AgendaItem, 'id'>): AgendaItem => {
+      const newItem: AgendaItem = {
+        ...itemData,
+        id: `ag-${Date.now().toString(36)}`,
+      };
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId ? { ...p, agenda: [...(p.agenda || []), newItem] } : p
+        )
+      );
+      return newItem;
+    },
+    []
+  );
+
+  // --- Operational Proposals ---
+  const stageProposal = useCallback(
+    (
+      proposalData: Omit<OperationalProposal, 'id' | 'createdAt' | 'status'> & {
+        id?: string;
+        createdAt?: string;
+        status?: OperationalProposal['status'];
+      }
+    ): OperationalProposal => {
+      const newProposal: OperationalProposal = {
+        ...proposalData,
+        id: proposalData.id || `prop-${Date.now().toString(36)}`,
+        createdAt: proposalData.createdAt || new Date().toISOString(),
+        status: proposalData.status || 'pending_approval',
+      };
+      setProposals((prev) => [newProposal, ...prev]);
+      addActivityLog({
+        agentId: 'agent-chronos',
+        agentName: 'Chronos Webb',
+        agentRole: 'scheduling_agenda',
+        domain: 'event',
+        projectId: newProposal.projectId,
+        type: 'approval_requested',
+        message: `Staged operational proposal awaiting approval: "${newProposal.sourceInstruction.slice(0, 90)}"`,
+      });
+      void syncToSupabase('proposals', {
+        id: newProposal.id,
+        project_id: newProposal.projectId,
+        source_instruction: newProposal.sourceInstruction,
+        source_transcript: newProposal.sourceTranscript || null,
+        extracted_intent: newProposal.extractedIntent,
+        entity_resolution: newProposal.entityResolution,
+        detected_conflicts: newProposal.detectedConflicts,
+        proposed_schedule_updates: newProposal.proposedScheduleUpdates || [],
+        proposed_speaker_update: newProposal.proposedSpeakerUpdate || null,
+        proposed_incident: newProposal.proposedIncident || null,
+        proposed_tasks: newProposal.proposedTasks || [],
+        proposed_announcement: newProposal.proposedAnnouncement || null,
+        requires_approval: newProposal.requiresApproval,
+        status: newProposal.status,
+      });
+      return newProposal;
+    },
+    [addActivityLog, syncToSupabase]
+  );
+
+  const approveProposal = useCallback(
+    (proposalId: string, actor = 'Event Director') => {
+      const proposal = proposals.find((p) => p.id === proposalId);
+      if (!proposal || proposal.status !== 'pending_approval') return;
+
+      const resolvedAt = new Date().toISOString();
+      const targetProject = projects.find((p) => p.id === proposal.projectId);
+      const nowShort = formatShortTime();
+
+      // 1. Atomically update Project agenda & speakers
+      const scheduleUpdates = proposal.proposedScheduleUpdates || [];
+      const speakerUpdate = proposal.proposedSpeakerUpdate;
+
+      if (scheduleUpdates.length > 0 || speakerUpdate) {
+        setProjects((prev) =>
+          prev.map((proj) => {
+            if (proj.id !== proposal.projectId) return proj;
+
+            const updatedAgenda = (proj.agenda || []).map((item) => {
+              const update = scheduleUpdates.find((u) => u.sessionId === item.id);
+              if (!update) return item;
+              const parsedNewStart = parseTimeToMinutes(update.newTime);
+              const computedEndTime =
+                parsedNewStart !== null
+                  ? formatMinutesToTime(parsedNewStart + Math.max(15, item.durationMinutes || 30))
+                  : item.endTime;
+              return {
+                ...item,
+                time: update.newTime || item.time,
+                endTime: computedEndTime,
+                status: (update.newStatus as AgendaItem['status']) || item.status,
+                speaker: update.newSpeaker || item.speaker,
+              };
+            });
+
+            const updatedSpeakers = (proj.speakers || []).map((spk) => {
+              if (!speakerUpdate || spk.id !== speakerUpdate.speakerId) return spk;
+              return {
+                ...spk,
+                status: speakerUpdate.newStatus,
+                delayMinutes: speakerUpdate.delayMinutes,
+                lastAgentContact: `Updated by ${actor} via approved proposal (${nowShort}).`,
+              };
+            });
+
+            return {
+              ...proj,
+              agenda: updatedAgenda,
+              speakers: updatedSpeakers,
+            };
+          })
+        );
+      }
+
+      // 2. Create any proposed Incident
+      let createdIncidentId = proposal.relatedIncidentId;
+      if (proposal.proposedIncident && (proposal.proposedIncident.title || proposal.proposedIncident.description)) {
+        const inc = createIncident({
+          ...proposal.proposedIncident,
+          projectId: proposal.projectId,
+          projectTitle: targetProject?.title,
+          title: proposal.proposedIncident.title || 'Operational Incident',
+          description: proposal.proposedIncident.description || proposal.sourceInstruction,
+          sourceTranscript: proposal.sourceTranscript || proposal.proposedIncident.sourceTranscript,
+          history: [
+            {
+              timestamp: nowShort,
+              actor,
+              action: 'Created from approved operational proposal',
+              details: proposal.sourceInstruction,
+            },
+          ],
+        });
+        createdIncidentId = inc.id;
+      }
+
+      // 3. Create any proposed Tasks
+      const proposedTasks = proposal.proposedTasks || [];
+      if (proposedTasks.length > 0) {
+        const createdTasks: Task[] = proposedTasks.map((pt, idx) => {
+          const assignedAgent =
+            agents.find((a) => a.id === pt.assignedAgentId) || agents[0];
+          return {
+            id: pt.id || `task-prop-${Date.now().toString(36)}-${idx}`,
+            projectId: proposal.projectId,
+            projectTitle: targetProject?.title || 'Think for Bharat 1.0',
+            title: pt.title || 'Operational Action Task',
+            description: pt.description || proposal.sourceInstruction,
+            assignedAgentId: assignedAgent?.id || 'agent-chronos',
+            status: pt.status || 'in_progress',
+            lifecycleState: pt.lifecycleState || 'executing',
+            priority: pt.priority || 'high',
+            createdAt: 'Just now',
+            dueDate: pt.dueDate,
+            assignedPersonId: pt.assignedPersonId,
+            assignedPersonName: pt.assignedPersonName,
+            assignedTeam: pt.assignedTeam,
+            hall: pt.hall,
+            requiresApproval: pt.requiresApproval ?? false,
+            approvalStatus: 'approved',
+            actionPayload: pt.actionPayload,
+            executionLog: [
+              {
+                timestamp: nowShort,
+                message: `Task generated from approved proposal #${proposal.id} by ${actor}.`,
+                level: 'success',
+              },
+            ],
+          };
+        });
+        setTasks((prev) => [...createdTasks, ...prev]);
+      }
+
+      // 4. Stage any proposed Announcement for Stage Host
+      if (proposal.proposedAnnouncement && proposal.proposedAnnouncement.script) {
+        createAnnouncement({
+          ...proposal.proposedAnnouncement,
+          projectId: proposal.projectId,
+          script: proposal.proposedAnnouncement.script,
+          status: proposal.proposedAnnouncement.status || 'draft',
+          sourceProposalId: proposal.id,
+        });
+      }
+
+      // 5. Mark proposal approved
+      setProposals((prev) =>
+        prev.map((p) =>
+          p.id === proposalId
+            ? {
+                ...p,
+                status: 'approved',
+                resolvedAt,
+                relatedIncidentId: createdIncidentId,
+              }
+            : p
+        )
+      );
+
+      // 6. Log to Activity History
+      addActivityLog({
+        agentId: 'agent-chronos',
+        agentName: actor,
+        agentRole: 'scheduling_agenda',
+        domain: 'event',
+        projectId: proposal.projectId,
+        projectTitle: targetProject?.title,
+        type: 'schedule_updated',
+        message: `Approved proposal: ${scheduleUpdates.length} schedule change(s), ${
+          proposedTasks.length
+        } task(s), ${proposal.proposedIncident ? '1 incident' : '0 incidents'}, ${
+          proposal.proposedAnnouncement?.script ? '1 staged Stage Host announcement' : '0 announcements'
+        }.`,
+        details: proposal.sourceInstruction,
+      });
+
+      void syncToSupabase('proposals', {
+        id: proposal.id,
+        project_id: proposal.projectId,
+        source_instruction: proposal.sourceInstruction,
+        status: 'approved',
+        resolved_at: resolvedAt,
+      });
+    },
+    [
+      proposals,
+      projects,
+      agents,
+      createIncident,
+      createAnnouncement,
+      addActivityLog,
+      syncToSupabase,
+    ]
+  );
+
+  const rejectProposal = useCallback(
+    (proposalId: string, reason = 'Rejected by operator', actor = 'Event Director') => {
+      const proposal = proposals.find((p) => p.id === proposalId);
+      if (!proposal) return;
+      const resolvedAt = new Date().toISOString();
+
+      setProposals((prev) =>
+        prev.map((p) =>
+          p.id === proposalId ? { ...p, status: 'rejected', resolvedAt } : p
+        )
+      );
+
+      addActivityLog({
+        agentId: 'agent-chronos',
+        agentName: actor,
+        agentRole: 'scheduling_agenda',
+        domain: 'event',
+        projectId: proposal.projectId,
+        type: 'alert',
+        message: `Operational proposal rejected: "${proposal.sourceInstruction.slice(0, 80)}".`,
+        details: reason,
+      });
+    },
+    [proposals, addActivityLog]
+  );
+
+  const saveSarvamSettings = useCallback((newSettings: Partial<SarvamSettings>) => {
+    setSarvamSettingsState((prev) => ({ ...prev, ...newSettings }));
   }, []);
 
   const saveSupabaseSettings = useCallback((newSettings: Partial<SupabaseSettings>) => {
@@ -849,8 +1800,11 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
     setProjects(INITIAL_PROJECTS);
     setTasks(INITIAL_TASKS);
     setActivityLogs(INITIAL_ACTIVITY_LOGS);
-    setBolnaSettingsState(DEFAULT_BOLNA_SETTINGS);
-    bolnaService.updateSettings(DEFAULT_BOLNA_SETTINGS);
+    setIncidents(INITIAL_INCIDENTS);
+    setAnnouncements(INITIAL_ANNOUNCEMENTS);
+    setQaQuestions(INITIAL_QA_QUESTIONS);
+    setProposals(INITIAL_PROPOSALS);
+    setSarvamSettingsState(DEFAULT_SARVAM_SETTINGS);
     setSupabaseSettingsState(DEFAULT_SUPABASE_SETTINGS);
     setEventBrief(null);
     setConversationMessages([]);
@@ -865,7 +1819,12 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         projects,
         tasks,
         activityLogs,
-        bolnaSettings,
+        incidents,
+        announcements,
+        qaQuestions,
+        proposals,
+        conflicts,
+        sarvamSettings,
         supabaseSettings,
         activeTab,
         selectedProjectId,
@@ -899,12 +1858,35 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         updateTaskStatus,
         approveTask,
         rejectTask,
+        verifyTaskCompletion,
         addActivityLog,
         executeWorkflowPlan,
-        triggerBolnaCall,
-        saveBolnaSettings,
+        saveSarvamSettings,
         saveSupabaseSettings,
         resetToDefaultData,
+        createIncident,
+        updateIncident,
+        transitionIncidentStatus,
+        addIncidentComment,
+        addIncidentEvidence,
+        createAnnouncement,
+        updateAnnouncement,
+        approveAnnouncement,
+        markAnnouncementPlayed,
+        submitQaQuestion,
+        moderateQaQuestion,
+        setQaPriority,
+        addVolunteer,
+        updateVolunteer,
+        addVendor,
+        updateVendor,
+        addSpeaker,
+        updateSpeaker,
+        updateAgendaItem,
+        addAgendaItem,
+        stageProposal,
+        approveProposal,
+        rejectProposal,
       }}
     >
       {children}

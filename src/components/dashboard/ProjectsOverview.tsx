@@ -3,13 +3,13 @@
 import React from 'react';
 import { useEchoFrame } from '@/lib/store';
 import { Project } from '@/lib/types';
-import { 
-  Calendar, 
-  Headphones, 
-  PhoneForwarded, 
-  ArrowUpRight, 
-  Clock, 
-  Plus
+import {
+  Calendar,
+  Headphones,
+  Megaphone,
+  ArrowUpRight,
+  Clock,
+  Plus,
 } from 'lucide-react';
 
 interface ProjectsOverviewProps {
@@ -18,8 +18,12 @@ interface ProjectsOverviewProps {
   onOpenVoiceCampaign: (project: Project) => void;
 }
 
-export function ProjectsOverview({ onSelectProject, onOpenCreateModal, onOpenVoiceCampaign }: ProjectsOverviewProps) {
-  const { projects, agents, setActiveTab, setSelectedProjectId } = useEchoFrame();
+export function ProjectsOverview({
+  onSelectProject,
+  onOpenCreateModal,
+  onOpenVoiceCampaign,
+}: ProjectsOverviewProps) {
+  const { projects, agents, tasks, incidents, setActiveTab, setSelectedProjectId } = useEchoFrame();
 
   return (
     <div className="space-y-4">
@@ -32,7 +36,7 @@ export function ProjectsOverview({ onSelectProject, onOpenCreateModal, onOpenVoi
             </span>
           </h2>
           <p className="text-body mt-0.5">
-            Coordinated multi-agent pipelines for conferences, stage host schedules, and podcast episodes.
+            Coordinated multi-agent workspaces for conferences, halls, speaker schedules, and podcast episodes.
           </p>
         </div>
 
@@ -50,6 +54,17 @@ export function ProjectsOverview({ onSelectProject, onOpenCreateModal, onOpenVoi
         {projects.map((project) => {
           const isEvent = project.type === 'event';
           const assignedAgents = agents.filter((a) => project.assignedAgentIds.includes(a.id));
+          const projectTasks = tasks.filter((t) => t.projectId === project.id);
+          const completedProjectTasks = projectTasks.filter((t) => t.status === 'completed').length;
+          const totalTaskCount = projectTasks.length > 0 ? projectTasks.length : project.metrics.tasksTotal;
+          const completedCount = projectTasks.length > 0 ? completedProjectTasks : project.metrics.tasksCompleted;
+          const progressPercent =
+            projectTasks.length > 0
+              ? Math.round((completedProjectTasks / projectTasks.length) * 100)
+              : project.metrics.progressPercent;
+          const openIncidentsCount = incidents.filter(
+            (i) => i.projectId === project.id && i.status !== 'RESOLVED' && i.status !== 'VERIFIED'
+          ).length;
 
           return (
             <div
@@ -91,7 +106,7 @@ export function ProjectsOverview({ onSelectProject, onOpenCreateModal, onOpenVoi
                 </div>
 
                 {/* Title & Description */}
-                <h3 
+                <h3
                   onClick={() => onSelectProject(project)}
                   className="text-xs font-semibold text-white hover:text-emerald-400 transition-colors cursor-pointer line-clamp-1"
                 >
@@ -108,21 +123,23 @@ export function ProjectsOverview({ onSelectProject, onOpenCreateModal, onOpenVoi
                     <span>{project.date}</span>
                   </div>
                   <span className="text-zinc-600">•</span>
-                  <span className="truncate text-[11px]" style={{ color: 'var(--text-tertiary)' }}>{project.locationOrPlatform}</span>
+                  <span className="truncate text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+                    {project.locationOrPlatform}
+                  </span>
                 </div>
 
                 {/* Progress bar */}
                 <div className="mt-3 space-y-1">
                   <div className="flex items-center justify-between text-[11px]">
-                    <span style={{ color: 'var(--text-tertiary)' }}>Pipeline Completion</span>
+                    <span style={{ color: 'var(--text-tertiary)' }}>Operational Progress</span>
                     <span className="font-mono font-medium" style={{ color: 'var(--accent)' }}>
-                      {project.metrics.progressPercent}%
+                      {progressPercent}%
                     </span>
                   </div>
                   <div className="progress-bar-track">
                     <div
                       className="progress-bar-fill"
-                      style={{ width: `${project.metrics.progressPercent}%` }}
+                      style={{ width: `${progressPercent}%` }}
                     />
                   </div>
                 </div>
@@ -138,7 +155,7 @@ export function ProjectsOverview({ onSelectProject, onOpenCreateModal, onOpenVoi
                   <div>
                     <div className="text-[9px]" style={{ color: 'var(--text-tertiary)' }}>Tasks</div>
                     <div className="text-[11px] font-semibold text-white mt-0.5">
-                      {project.metrics.tasksCompleted}/{project.metrics.tasksTotal}
+                      {completedCount}/{totalTaskCount}
                     </div>
                   </div>
                   <div>
@@ -150,9 +167,14 @@ export function ProjectsOverview({ onSelectProject, onOpenCreateModal, onOpenVoi
                     </div>
                   </div>
                   <div>
-                    <div className="text-[9px]" style={{ color: 'var(--text-tertiary)' }}>Calls Made</div>
-                    <div className="text-[11px] font-semibold text-white mt-0.5">
-                      {project.metrics.callsMadeCount}
+                    <div className="text-[9px]" style={{ color: 'var(--text-tertiary)' }}>
+                      {isEvent ? 'Incidents' : 'Sessions'}
+                    </div>
+                    <div
+                      className="text-[11px] font-semibold mt-0.5"
+                      style={{ color: isEvent && openIncidentsCount > 0 ? '#f87171' : 'var(--text-primary)' }}
+                    >
+                      {isEvent ? `${openIncidentsCount} open` : project.agenda?.length || 0}
                     </div>
                   </div>
                 </div>
@@ -189,10 +211,10 @@ export function ProjectsOverview({ onSelectProject, onOpenCreateModal, onOpenVoi
                     onClick={() => onOpenVoiceCampaign(project)}
                     className="btn-secondary flex items-center gap-1 text-[11px]"
                     style={{ padding: '3px 8px' }}
-                    title="Launch Bolna automated voice call campaign"
+                    title="Open Speaker & Attendee Briefing Dispatcher"
                   >
-                    <PhoneForwarded className="h-3 w-3" style={{ color: 'var(--accent)' }} />
-                    <span>Voice</span>
+                    <Megaphone className="h-3 w-3" style={{ color: 'var(--accent)' }} />
+                    <span>Briefings</span>
                   </button>
 
                   <button
@@ -203,7 +225,7 @@ export function ProjectsOverview({ onSelectProject, onOpenCreateModal, onOpenVoi
                     className="btn-secondary text-[11px]"
                     style={{ padding: '3px 8px' }}
                   >
-                    Tasks
+                    Operations
                   </button>
                 </div>
               </div>

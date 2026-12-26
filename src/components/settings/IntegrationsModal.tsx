@@ -2,76 +2,131 @@
 
 import React, { useState } from 'react';
 import { useEchoFrame } from '@/lib/store';
+import { IndicLanguageCode } from '@/lib/types';
 import { ECHOFRAME_SUPABASE_SQL_SCHEMA, testSupabaseConnection } from '@/lib/supabase-client';
-import { 
-  X, 
-  Key, 
-  Database, 
-  Radio, 
-  CheckCircle2, 
-  AlertCircle, 
-  Copy, 
-  Check, 
-  RefreshCw, 
+import {
+  X,
+  CheckCircle2,
+  AlertCircle,
+  Copy,
+  Check,
+  RefreshCw,
   ExternalLink,
-  Globe,
-  Sliders
+  Sliders,
+  Sparkles,
+  Volume2,
 } from 'lucide-react';
 
 interface IntegrationsModalProps {
   onClose: () => void;
 }
 
+const LANGUAGE_OPTIONS: { code: IndicLanguageCode; label: string }[] = [
+  { code: 'en-IN', label: 'English (India) — en-IN' },
+  { code: 'hi-IN', label: 'Hindi (हिन्दी) — hi-IN' },
+  { code: 'ta-IN', label: 'Tamil (தமிழ்) — ta-IN' },
+  { code: 'te-IN', label: 'Telugu (తెలుగు) — te-IN' },
+  { code: 'kn-IN', label: 'Kannada (ಕನ್ನಡ) — kn-IN' },
+  { code: 'bn-IN', label: 'Bengali (বাংলা) — bn-IN' },
+  { code: 'mr-IN', label: 'Marathi (मराठी) — mr-IN' },
+];
+
+const VOICE_OPTIONS = [
+  { id: 'shubh_en_narration', label: 'Shubh (English Narration)' },
+  { id: 'simran_en_conversation', label: 'Simran (English Conversation)' },
+  { id: 'aditi_en_stories', label: 'Aditi (English Stage Host)' },
+  { id: 'ashwin_en_sports', label: 'Ashwin (English Authoritative)' },
+  { id: 'simran_hi_conversation', label: 'Simran (Hindi Conversation)' },
+  { id: 'shubh_hi_customer', label: 'Shubh (Hindi Support)' },
+  { id: 'gokul_ta_narration', label: 'Gokul (Tamil Narration)' },
+  { id: 'vijay_ta_narration', label: 'Vijay (Tamil Stage Host)' },
+  { id: 'kavitha_te_conversation', label: 'Kavitha (Telugu Conversation)' },
+  { id: 'chaitra_kn_conversation', label: 'Chaitra (Kannada Conversation)' },
+  { id: 'roopa_bn_conversational', label: 'Roopa (Bengali Conversation)' },
+  { id: 'ishita_mr_conversational', label: 'Ishita (Marathi Conversation)' },
+];
+
 export function IntegrationsModal({ onClose }: IntegrationsModalProps) {
-  const { 
-    bolnaSettings, 
-    saveBolnaSettings, 
-    supabaseSettings, 
-    saveSupabaseSettings, 
-    resetToDefaultData 
+  const {
+    sarvamSettings,
+    saveSarvamSettings,
+    supabaseSettings,
+    saveSupabaseSettings,
+    resetToDefaultData,
   } = useEchoFrame();
 
-  const [bolnaApiKey, setBolnaApiKey] = useState(bolnaSettings.apiKey);
-  const [bolnaBaseUrl, setBolnaBaseUrl] = useState(bolnaSettings.baseUrl);
-  const [bolnaSandbox, setBolnaSandbox] = useState(bolnaSettings.sandboxMode);
-  const [bolnaTestResult, setBolnaTestResult] = useState<{ success: boolean; message: string; latency?: number } | null>(null);
-  const [isTestingBolna, setIsTestingBolna] = useState(false);
+  const [sarvamApiKey, setSarvamApiKey] = useState(sarvamSettings.apiKey);
+  const [defaultLanguage, setDefaultLanguage] = useState<IndicLanguageCode>(
+    sarvamSettings.defaultLanguage
+  );
+  const [defaultVoiceId, setDefaultVoiceId] = useState(sarvamSettings.defaultVoiceId);
+  const [sarvamSandbox, setSarvamSandbox] = useState(sarvamSettings.sandboxMode);
+  const [sarvamTestResult, setSarvamTestResult] = useState<{
+    success: boolean;
+    message: string;
+    latency?: number;
+  } | null>(null);
+  const [isTestingSarvam, setIsTestingSarvam] = useState(false);
 
   const [supabaseUrl, setSupabaseUrl] = useState(supabaseSettings.url);
   const [supabaseKey, setSupabaseKey] = useState(supabaseSettings.anonKey);
-  const [supabaseTestResult, setSupabaseTestResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [supabaseTestResult, setSupabaseTestResult] = useState<{
+    success: boolean;
+    message: string;
+  } | null>(null);
   const [isTestingSupabase, setIsTestingSupabase] = useState(false);
 
   const [copiedSchema, setCopiedSchema] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  const handleTestBolna = async () => {
-    setIsTestingBolna(true);
-    setBolnaTestResult(null);
+  const handleTestSarvam = async () => {
+    setIsTestingSarvam(true);
+    setSarvamTestResult(null);
+    const start = Date.now();
 
     try {
-      const res = await fetch('/api/bolna/test', {
+      const res = await fetch('/api/sarvam/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          apiKey: bolnaApiKey,
-          baseUrl: bolnaBaseUrl,
+          text: 'EchoFrame Sarvam AI engine verification check.',
+          language_code: defaultLanguage,
+          speaker: defaultVoiceId,
+          model: sarvamSettings.ttsModel || 'bulbul:v4-flash',
+          apiKey: sarvamApiKey || undefined,
         }),
       });
 
+      const latency = Date.now() - start;
       const data = await res.json();
-      setBolnaTestResult({
-        success: data.success,
-        message: data.message,
-        latency: data.latencyMs,
-      });
-    } catch (err: any) {
-      setBolnaTestResult({
+
+      if (data.success && data.audioDataUri) {
+        setSarvamTestResult({
+          success: true,
+          message: `Sarvam Cloud TTS verified (${defaultLanguage})`,
+          latency,
+        });
+      } else if (!data.isConfigured) {
+        setSarvamTestResult({
+          success: false,
+          message: 'No server or override key set — Web Speech fallback active.',
+          latency,
+        });
+      } else {
+        setSarvamTestResult({
+          success: false,
+          message: data.error || 'Sarvam TTS check returned an error.',
+          latency,
+        });
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Network error';
+      setSarvamTestResult({
         success: false,
-        message: `Network error: ${err.message}`,
+        message: `Network error: ${msg}`,
       });
     } finally {
-      setIsTestingBolna(false);
+      setIsTestingSarvam(false);
     }
   };
 
@@ -85,16 +140,17 @@ export function IntegrationsModal({ onClose }: IntegrationsModalProps) {
   };
 
   const handleSave = () => {
-    saveBolnaSettings({
-      apiKey: bolnaApiKey,
-      baseUrl: bolnaBaseUrl,
-      sandboxMode: bolnaSandbox,
+    saveSarvamSettings({
+      apiKey: sarvamApiKey.trim(),
+      defaultLanguage,
+      defaultVoiceId,
+      sandboxMode: sarvamSandbox,
     });
 
     saveSupabaseSettings({
-      url: supabaseUrl,
-      anonKey: supabaseKey,
-      enabled: Boolean(supabaseUrl && supabaseKey),
+      url: supabaseUrl.trim(),
+      anonKey: supabaseKey.trim(),
+      enabled: Boolean(supabaseUrl.trim() && supabaseKey.trim()),
     });
 
     setSavedSuccess(true);
@@ -110,14 +166,13 @@ export function IntegrationsModal({ onClose }: IntegrationsModalProps) {
     setTimeout(() => setCopiedSchema(false), 2000);
   };
 
-  // Determine Bolna status label
-  const bolnaStatusLabel = bolnaSandbox
-    ? 'Demo Mode'
-    : bolnaTestResult?.success
-    ? 'Connected'
-    : bolnaApiKey
-    ? 'Test Required'
-    : 'Not Configured';
+  const sarvamStatusLabel = sarvamTestResult?.success
+    ? 'Live Connected'
+    : sarvamApiKey && !sarvamSandbox
+    ? 'Override Key Ready'
+    : sarvamSandbox
+    ? 'Sandbox / Env Ready'
+    : 'Server Env Mode';
 
   const supabaseStatusLabel = supabaseTestResult?.success
     ? 'Connected'
@@ -148,18 +203,18 @@ export function IntegrationsModal({ onClose }: IntegrationsModalProps) {
           <div className="flex items-center gap-2.5">
             <Sliders className="h-4 w-4" style={{ color: 'var(--accent)' }} />
             <h2 className="text-subheading" style={{ fontSize: '1.1rem', fontWeight: 600 }}>
-              Integration Hub & Telephony
+              Integration Hub — Sarvam AI &amp; Supabase
             </h2>
           </div>
 
-          <button onClick={onClose} className="text-zinc-400 hover:text-white p-1">
+          <button onClick={onClose} className="text-zinc-400 hover:text-white p-1" title="Close">
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Body Content */}
         <div className="flex-1 overflow-y-auto p-6 space-y-4">
-          {/* Section 1: Bolna Voice AI */}
+          {/* Section 1: Sarvam AI Engine */}
           <div
             className="rounded-lg p-4 space-y-3"
             style={{
@@ -169,148 +224,159 @@ export function IntegrationsModal({ onClose }: IntegrationsModalProps) {
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <span className="font-semibold text-xs text-white">Bolna Voice AI</span>
+                <Sparkles className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                <span className="font-semibold text-xs text-white">Sarvam AI Multilingual Stack</span>
                 <span
                   className={`badge ${
-                    bolnaStatusLabel === 'Connected'
-                      ? 'badge-accent'
-                      : bolnaStatusLabel === 'Demo Mode'
-                      ? 'badge-warning'
-                      : 'badge-neutral'
+                    sarvamTestResult?.success ? 'badge-accent' : 'badge-neutral'
                   }`}
                   style={{ fontSize: '9px' }}
                 >
-                  {bolnaStatusLabel}
+                  {sarvamStatusLabel}
                 </span>
               </div>
               <a
-                href="https://bolna.ai"
+                href="https://docs.sarvam.ai"
                 target="_blank"
                 rel="noreferrer"
                 className="text-[11px] text-zinc-400 hover:text-white flex items-center gap-1 transition-colors"
               >
-                <span>Documentation</span>
+                <span>Sarvam Docs</span>
                 <ExternalLink className="h-3 w-3" />
               </a>
             </div>
 
             <p className="text-caption" style={{ color: 'var(--text-tertiary)' }}>
-              Purpose: Automated outbound attendee & speaker verification calls via SIP telephony.
+              Powers Bulbul TTS stage announcements, Saarika STT voice incident reporting, and Sarvam 105B event intelligence &amp; conflict reasoning.
             </p>
+
+            {/* Models summary row */}
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div
+                className="rounded p-2"
+                style={{ background: 'var(--bg-surface-2)', border: '1px solid var(--border-subtle)' }}
+              >
+                <div className="text-[9px] text-zinc-400">Bulbul TTS</div>
+                <div className="text-[11px] font-mono text-white truncate">{sarvamSettings.ttsModel}</div>
+              </div>
+              <div
+                className="rounded p-2"
+                style={{ background: 'var(--bg-surface-2)', border: '1px solid var(--border-subtle)' }}
+              >
+                <div className="text-[9px] text-zinc-400">Saarika STT</div>
+                <div className="text-[11px] font-mono text-white truncate">{sarvamSettings.sttModel}</div>
+              </div>
+              <div
+                className="rounded p-2"
+                style={{ background: 'var(--bg-surface-2)', border: '1px solid var(--border-subtle)' }}
+              >
+                <div className="text-[9px] text-zinc-400">Intelligence LLM</div>
+                <div className="text-[11px] font-mono text-white truncate">{sarvamSettings.llmModel}</div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Default Language
+                </label>
+                <select
+                  value={defaultLanguage}
+                  onChange={(e) => setDefaultLanguage(e.target.value as IndicLanguageCode)}
+                  className="input-field w-full text-xs"
+                >
+                  {LANGUAGE_OPTIONS.map((lang) => (
+                    <option key={lang.code} value={lang.code}>
+                      {lang.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Default Bulbul Voice Speaker
+                </label>
+                <select
+                  value={defaultVoiceId}
+                  onChange={(e) => setDefaultVoiceId(e.target.value)}
+                  className="input-field w-full text-xs"
+                >
+                  {VOICE_OPTIONS.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
 
             <div>
               <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                Bolna API Key
+                Sarvam API Key Override (Optional)
               </label>
               <input
                 type="password"
-                value={bolnaApiKey}
-                onChange={(e) => setBolnaApiKey(e.target.value)}
-                placeholder="bn_live_xxxxxxxxxxxxxxxx"
+                value={sarvamApiKey}
+                onChange={(e) => setSarvamApiKey(e.target.value)}
+                placeholder="Leave blank to use server SARVAM_API_KEY env"
                 className="input-field w-full text-xs font-mono"
               />
               <p className="mt-1 text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
-                Key stays securely stored in browser session or local env. Never sent to untrusted third parties.
+                By default EchoFrame uses the server-side <code className="text-zinc-300">SARVAM_API_KEY</code>. Provide an override only for local testing.
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Endpoint Base URL
-                </label>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+              <label
+                className="flex items-center gap-2 cursor-pointer rounded px-2.5 py-1.5 text-xs"
+                style={{
+                  background: 'var(--bg-surface-2)',
+                  border: '1px solid var(--border-subtle)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
                 <input
-                  type="text"
-                  value={bolnaBaseUrl}
-                  onChange={(e) => setBolnaBaseUrl(e.target.value)}
-                  className="input-field w-full text-xs font-mono"
+                  type="checkbox"
+                  checked={sarvamSandbox}
+                  onChange={(e) => setSarvamSandbox(e.target.checked)}
+                  className="accent-emerald-500 rounded"
                 />
-              </div>
+                <span>Deterministic Fallback / Sandbox Mode</span>
+              </label>
 
-              <div className="flex flex-col justify-end">
-                <label
-                  className="flex items-center gap-2 cursor-pointer rounded p-2 text-xs"
-                  style={{
-                    background: 'var(--bg-surface-2)',
-                    border: '1px solid var(--border-subtle)',
-                    color: 'var(--text-secondary)',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={bolnaSandbox}
-                    onChange={(e) => {
-                      const val = e.target.checked;
-                      setBolnaSandbox(val);
-                      saveBolnaSettings({ sandboxMode: val });
-                    }}
-                    className="accent-emerald-500 rounded"
-                  />
-                  <span>Sandbox Simulation</span>
-                </label>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between pt-1">
               <button
                 type="button"
-                onClick={handleTestBolna}
-                disabled={isTestingBolna}
+                onClick={handleTestSarvam}
+                disabled={isTestingSarvam}
                 className="btn-secondary text-[11px]"
                 style={{ padding: '5px 12px' }}
               >
-                {isTestingBolna ? 'Testing Ping…' : 'Test Bolna Connection'}
+                <Volume2 className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                <span>{isTestingSarvam ? 'Testing Bulbul TTS…' : 'Test Sarvam TTS'}</span>
               </button>
-
-              {bolnaTestResult && (
-                <span
-                  className={`text-xs flex items-center gap-1 font-medium ${
-                    bolnaTestResult.success ? 'text-emerald-400' : 'text-amber-400'
-                  }`}
-                >
-                  {bolnaTestResult.success ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertCircle className="h-3.5 w-3.5" />}
-                  <span>{bolnaTestResult.latency ? `${bolnaTestResult.latency}ms • ` : ''}{bolnaTestResult.message.slice(0, 40)}</span>
-                </span>
-              )}
             </div>
-          </div>
 
-          {/* Section 2: Sarvam AI Multilingual Engine */}
-          <div
-            className="rounded-lg p-4 space-y-2.5"
-            style={{
-              background: 'var(--bg-surface-0)',
-              border: '1px solid var(--border-subtle)',
-            }}
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-xs text-white">Sarvam AI Multilingual Engine</span>
-                <span className="badge badge-accent" style={{ fontSize: '9px' }}>
-                  Supported
+            {sarvamTestResult && (
+              <div
+                className={`text-xs flex items-center gap-1.5 font-medium ${
+                  sarvamTestResult.success ? 'text-emerald-400' : 'text-amber-400'
+                }`}
+              >
+                {sarvamTestResult.success ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 flex-shrink-0" />
+                ) : (
+                  <AlertCircle className="h-3.5 w-3.5 flex-shrink-0" />
+                )}
+                <span>
+                  {sarvamTestResult.latency ? `${sarvamTestResult.latency}ms • ` : ''}
+                  {sarvamTestResult.message}
                 </span>
               </div>
-              <span className="text-[10px] font-mono text-zinc-500">10+ Indic Languages</span>
-            </div>
-
-            <p className="text-caption" style={{ color: 'var(--text-tertiary)' }}>
-              Purpose: High-accuracy regional speech synthesis and transcription for multicultural conferences and global podcast guests.
-            </p>
-
-            <div
-              className="rounded p-2 text-[11px] font-mono flex items-center justify-between"
-              style={{
-                background: 'var(--bg-surface-2)',
-                border: '1px solid var(--border-subtle)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              <span>Languages: Hindi, Tamil, Telugu, Kannada, Bengali, Marathi, Gujarati</span>
-              <span className="text-zinc-500">TTS & ASR</span>
-            </div>
+            )}
           </div>
 
-          {/* Section 3: Supabase Backend */}
+          {/* Section 2: Supabase Backend */}
           <div
             className="rounded-lg p-4 space-y-3"
             style={{
@@ -320,12 +386,10 @@ export function IntegrationsModal({ onClose }: IntegrationsModalProps) {
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <span className="font-semibold text-xs text-white">Supabase Cloud Database</span>
+                <span className="font-semibold text-xs text-white">Supabase Postgres Database</span>
                 <span
                   className={`badge ${
-                    supabaseStatusLabel === 'Connected'
-                      ? 'badge-accent'
-                      : 'badge-neutral'
+                    supabaseStatusLabel === 'Connected' ? 'badge-accent' : 'badge-neutral'
                   }`}
                   style={{ fontSize: '9px' }}
                 >
@@ -339,13 +403,17 @@ export function IntegrationsModal({ onClose }: IntegrationsModalProps) {
                 style={{ padding: '3px 8px' }}
                 title="Copy ready-to-run schema for Supabase SQL Editor"
               >
-                {copiedSchema ? <Check className="h-3 w-3" style={{ color: 'var(--accent)' }} /> : <Copy className="h-3 w-3" />}
+                {copiedSchema ? (
+                  <Check className="h-3 w-3" style={{ color: 'var(--accent)' }} />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
                 <span>{copiedSchema ? 'SQL Copied!' : 'Export SQL Schema'}</span>
               </button>
             </div>
 
             <p className="text-caption" style={{ color: 'var(--text-tertiary)' }}>
-              Purpose: Persistent storage for projects, agents, tasks, human approvals, and execution telemetry.
+              Persistent storage for events, halls, sessions, incidents, announcements, Q&amp;A moderation, operational proposals, and activity logs (see also <code className="text-zinc-300">supabase/migrations/002_event_os_schema.sql</code>).
             </p>
 
             <div>
@@ -391,23 +459,29 @@ export function IntegrationsModal({ onClose }: IntegrationsModalProps) {
                     supabaseTestResult.success ? 'text-emerald-400' : 'text-amber-400'
                   }`}
                 >
-                  {supabaseTestResult.success ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertCircle className="h-3.5 w-3.5" />}
+                  {supabaseTestResult.success ? (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  ) : (
+                    <AlertCircle className="h-3.5 w-3.5" />
+                  )}
                   <span>{supabaseTestResult.message}</span>
                 </span>
               )}
             </div>
           </div>
 
-          {/* Section 4: Data Management */}
+          {/* Section 3: Data Management */}
           <div
             className="pt-2 flex items-center justify-between text-caption"
             style={{ borderTop: '1px solid var(--border-subtle)' }}
           >
-            <span style={{ color: 'var(--text-tertiary)' }}>Reset test data to initial clean demonstration state:</span>
+            <span style={{ color: 'var(--text-tertiary)' }}>
+              Reset local state to initial Think for Bharat 1.0 demonstration dataset:
+            </span>
             <button
               type="button"
               onClick={() => {
-                if (confirm('Reset all tasks, events, and agents to sample initial state?')) {
+                if (confirm('Reset all tasks, incidents, events, and agents to initial demo state?')) {
                   resetToDefaultData();
                   onClose();
                 }

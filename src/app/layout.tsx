@@ -1,17 +1,11 @@
 import type { Metadata } from 'next';
-import { Inter } from 'next/font/google';
 import './globals.css';
 import { EchoFrameProvider } from '@/lib/store';
 
-const inter = Inter({
-  subsets: ['latin'],
-  display: 'swap',
-  variable: '--font-inter',
-});
-
 export const metadata: Metadata = {
-  title: 'EchoFrame | Multi-Agent Voice AI Orchestration for Events & Podcasts',
-  description: 'Enterprise multi-agent voice AI operations platform powered by Bolna and Supabase. Coordinate specialized agents across speaker management, attendee support, scheduling, interviewing, and podcast production.',
+  title: 'EchoFrame | Sarvam-First AI Event Operating System',
+  description:
+    'Multi-agent AI Event Operating System powered by Sarvam AI (Bulbul TTS, Saarika STT, Sarvam 105B) and Supabase. Coordinate live event health, incidents, speaker schedules, AI stage hosting, and multilingual attendee assistance.',
 };
 
 export default function RootLayout({
@@ -22,12 +16,10 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark h-full antialiased">
       <body
-        className={`${inter.variable} ${inter.className} min-h-full flex flex-col font-sans`}
+        className="min-h-full flex flex-col font-sans"
         style={{ background: 'var(--bg-app)', color: 'var(--text-primary)' }}
       >
-        <EchoFrameProvider>
-          {children}
-        </EchoFrameProvider>
+        <EchoFrameProvider>{children}</EchoFrameProvider>
       </body>
     </html>
   );

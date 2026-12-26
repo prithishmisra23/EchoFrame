@@ -1,19 +1,18 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Agent, AgentTool, AutonomyLevel, DomainType } from '@/lib/types';
+import { Agent, AgentTool, AutonomyLevel, DomainType, IndicLanguageCode } from '@/lib/types';
 import { useEchoFrame } from '@/lib/store';
-import { 
-  X, 
-  Save, 
-  Bot, 
-  Mic, 
-  Wrench, 
-  BookOpen, 
-  Shield, 
-  Plus, 
-  Trash2, 
-  CheckCircle2
+import {
+  X,
+  Save,
+  Bot,
+  Mic,
+  Wrench,
+  BookOpen,
+  Plus,
+  Trash2,
+  CheckCircle2,
 } from 'lucide-react';
 
 interface AgentEditorModalProps {
@@ -21,20 +20,51 @@ interface AgentEditorModalProps {
   onClose: () => void;
 }
 
+const SARVAM_SPEAKERS = [
+  { id: 'shubh_en_narration', label: 'Shubh (en-IN Narration)' },
+  { id: 'simran_en_conversation', label: 'Simran (en-IN Conversation)' },
+  { id: 'aditi_en_stories', label: 'Aditi (en-IN Stage MC)' },
+  { id: 'ashwin_en_sports', label: 'Ashwin (en-IN Authoritative)' },
+  { id: 'dev_en_conversational', label: 'Dev (en-IN Conversational)' },
+  { id: 'aparna_en_companion', label: 'Aparna (en-IN Companion)' },
+  { id: 'ishita_en_customer', label: 'Ishita (en-IN Customer)' },
+  { id: 'simran_hi_conversation', label: 'Simran (hi-IN Conversation)' },
+  { id: 'shubh_hi_customer', label: 'Shubh (hi-IN Support)' },
+  { id: 'gokul_ta_narration', label: 'Gokul (ta-IN Narration)' },
+  { id: 'vijay_ta_narration', label: 'Vijay (ta-IN Stage Host)' },
+  { id: 'kavitha_te_conversation', label: 'Kavitha (te-IN Conversation)' },
+  { id: 'chaitra_kn_conversation', label: 'Chaitra (kn-IN Conversation)' },
+  { id: 'roopa_bn_conversational', label: 'Roopa (bn-IN Conversation)' },
+  { id: 'ishita_mr_conversational', label: 'Ishita (mr-IN Conversation)' },
+];
+
+const INDIC_LANGUAGES: { code: IndicLanguageCode; label: string }[] = [
+  { code: 'en-IN', label: 'English (en-IN)' },
+  { code: 'hi-IN', label: 'Hindi (hi-IN)' },
+  { code: 'ta-IN', label: 'Tamil (ta-IN)' },
+  { code: 'te-IN', label: 'Telugu (te-IN)' },
+  { code: 'kn-IN', label: 'Kannada (kn-IN)' },
+  { code: 'bn-IN', label: 'Bengali (bn-IN)' },
+  { code: 'mr-IN', label: 'Marathi (mr-IN)' },
+];
+
 export function AgentEditorModal({ agent, onClose }: AgentEditorModalProps) {
   const { updateAgent } = useEchoFrame();
 
   const [name, setName] = useState(agent.name);
   const [title, setTitle] = useState(agent.title);
-  const [domain, setDomain] = useState<DomainType>(agent.domain);
+  const [domain] = useState<DomainType>(agent.domain);
   const [avatar, setAvatar] = useState(agent.avatar);
   const [systemPrompt, setSystemPrompt] = useState(agent.systemPrompt);
   const [autonomyLevel, setAutonomyLevel] = useState<AutonomyLevel>(agent.autonomyLevel);
-  const [voiceProvider, setVoiceProvider] = useState(agent.voiceConfig.provider);
+  const [voiceProvider, setVoiceProvider] = useState<'sarvam' | 'browser'>(
+    agent.voiceConfig.provider === 'browser' ? 'browser' : 'sarvam'
+  );
+  const [voiceId, setVoiceId] = useState(agent.voiceConfig.voiceId || 'shubh_en_narration');
   const [voiceName, setVoiceName] = useState(agent.voiceConfig.voiceName);
+  const [language, setLanguage] = useState<IndicLanguageCode>(agent.voiceConfig.language || 'en-IN');
   const [pitch, setPitch] = useState(agent.voiceConfig.pitch);
   const [speed, setSpeed] = useState(agent.voiceConfig.speed);
-  const [bolnaAgentId, setBolnaAgentId] = useState(agent.bolnaAgentId || '');
   const [tools, setTools] = useState<AgentTool[]>(agent.tools);
   const [activeTab, setActiveTab] = useState<'prompt' | 'voice' | 'tools' | 'knowledge'>('prompt');
   const [newDocTitle, setNewDocTitle] = useState('');
@@ -78,11 +108,12 @@ export function AgentEditorModal({ agent, onClose }: AgentEditorModalProps) {
       voiceConfig: {
         ...agent.voiceConfig,
         provider: voiceProvider,
+        voiceId,
         voiceName,
+        language,
         pitch,
         speed,
       },
-      bolnaAgentId,
       tools,
       knowledgeDocs,
     };
@@ -158,7 +189,7 @@ export function AgentEditorModal({ agent, onClose }: AgentEditorModalProps) {
 
         {/* Tab Navigation */}
         <div
-          className="flex px-6 gap-2 text-xs"
+          className="flex px-6 gap-2 text-xs overflow-x-auto"
           style={{
             background: 'var(--bg-surface-0)',
             borderBottom: '1px solid var(--border-subtle)',
@@ -166,43 +197,43 @@ export function AgentEditorModal({ agent, onClose }: AgentEditorModalProps) {
         >
           <button
             onClick={() => setActiveTab('prompt')}
-            className="py-2.5 px-3 font-medium border-b-2 transition-colors flex items-center gap-1.5"
+            className="py-2.5 px-3 font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap"
             style={{
               borderColor: activeTab === 'prompt' ? 'var(--accent)' : 'transparent',
               color: activeTab === 'prompt' ? 'var(--accent)' : 'var(--text-tertiary)',
             }}
           >
             <Bot className="h-3.5 w-3.5" />
-            <span>Instructions & Persona</span>
+            <span>Instructions &amp; Persona</span>
           </button>
 
           <button
             onClick={() => setActiveTab('voice')}
-            className="py-2.5 px-3 font-medium border-b-2 transition-colors flex items-center gap-1.5"
+            className="py-2.5 px-3 font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap"
             style={{
               borderColor: activeTab === 'voice' ? 'var(--accent)' : 'transparent',
               color: activeTab === 'voice' ? 'var(--accent)' : 'var(--text-tertiary)',
             }}
           >
             <Mic className="h-3.5 w-3.5" />
-            <span>Voice & Telephony</span>
+            <span>Voice &amp; Sarvam AI</span>
           </button>
 
           <button
             onClick={() => setActiveTab('tools')}
-            className="py-2.5 px-3 font-medium border-b-2 transition-colors flex items-center gap-1.5"
+            className="py-2.5 px-3 font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap"
             style={{
               borderColor: activeTab === 'tools' ? 'var(--accent)' : 'transparent',
               color: activeTab === 'tools' ? 'var(--accent)' : 'var(--text-tertiary)',
             }}
           >
             <Wrench className="h-3.5 w-3.5" />
-            <span>Tools & Governance</span>
+            <span>Tools &amp; Governance</span>
           </button>
 
           <button
             onClick={() => setActiveTab('knowledge')}
-            className="py-2.5 px-3 font-medium border-b-2 transition-colors flex items-center gap-1.5"
+            className="py-2.5 px-3 font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap"
             style={{
               borderColor: activeTab === 'knowledge' ? 'var(--accent)' : 'transparent',
               color: activeTab === 'knowledge' ? 'var(--accent)' : 'var(--text-tertiary)',
@@ -236,7 +267,7 @@ export function AgentEditorModal({ agent, onClose }: AgentEditorModalProps) {
               {/* Autonomy Level */}
               <div>
                 <label className="text-caption font-medium block mb-2" style={{ color: 'var(--text-secondary)' }}>
-                  Autonomy & Human-in-the-Loop Mode
+                  Autonomy &amp; Human-in-the-Loop Mode
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div
@@ -247,12 +278,15 @@ export function AgentEditorModal({ agent, onClose }: AgentEditorModalProps) {
                       borderColor: autonomyLevel === 'full_autonomous' ? 'var(--accent-border)' : 'var(--border-subtle)',
                     }}
                   >
-                    <div className="font-semibold text-xs flex items-center gap-1.5" style={{ color: autonomyLevel === 'full_autonomous' ? 'var(--accent)' : 'var(--text-primary)' }}>
+                    <div
+                      className="font-semibold text-xs flex items-center gap-1.5"
+                      style={{ color: autonomyLevel === 'full_autonomous' ? 'var(--accent)' : 'var(--text-primary)' }}
+                    >
                       <span className="h-2 w-2 rounded-full" style={{ background: 'var(--accent)' }} />
                       Full Autonomous
                     </div>
                     <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                      Agent executes voice calls, emails, and schedule updates without manual supervisor authorization.
+                      Agent executes Sarvam briefings, knowledge lookups, and internal status updates automatically.
                     </p>
                   </div>
 
@@ -264,12 +298,15 @@ export function AgentEditorModal({ agent, onClose }: AgentEditorModalProps) {
                       borderColor: autonomyLevel === 'require_approval' ? 'rgba(245, 158, 11, 0.3)' : 'var(--border-subtle)',
                     }}
                   >
-                    <div className="font-semibold text-xs flex items-center gap-1.5" style={{ color: autonomyLevel === 'require_approval' ? 'var(--status-warning)' : 'var(--text-primary)' }}>
+                    <div
+                      className="font-semibold text-xs flex items-center gap-1.5"
+                      style={{ color: autonomyLevel === 'require_approval' ? 'var(--status-warning)' : 'var(--text-primary)' }}
+                    >
                       <span className="h-2 w-2 rounded-full" style={{ background: 'var(--status-warning)' }} />
                       Require Approval (Human-in-Loop)
                     </div>
                     <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                      Consequential actions stage an authorization card on the Live Operations board before execution.
+                      Consequential schedule shifts and announcements stage an approval card before execution.
                     </p>
                   </div>
                 </div>
@@ -279,26 +316,60 @@ export function AgentEditorModal({ agent, onClose }: AgentEditorModalProps) {
 
           {activeTab === 'voice' && (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
                     Voice Synthesis Engine
                   </label>
                   <select
                     value={voiceProvider}
-                    onChange={(e: any) => setVoiceProvider(e.target.value)}
+                    onChange={(e) => setVoiceProvider(e.target.value as 'sarvam' | 'browser')}
                     className="input-field w-full text-xs"
                   >
-                    <option value="bolna">Bolna Native TTS</option>
-                    <option value="elevenlabs">ElevenLabs Neural Voice</option>
-                    <option value="sarvam">Sarvam Multilingual Indian AI</option>
-                    <option value="openai">OpenAI Whisper/TTS</option>
+                    <option value="sarvam">Sarvam AI Multilingual (Bulbul TTS)</option>
+                    <option value="browser">Browser Web Speech API</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Voice Persona Preset
+                    Primary Indic Language
+                  </label>
+                  <select
+                    value={language}
+                    onChange={(e) => setLanguage(e.target.value as IndicLanguageCode)}
+                    className="input-field w-full text-xs"
+                  >
+                    {INDIC_LANGUAGES.map((lang) => (
+                      <option key={lang.code} value={lang.code}>
+                        {lang.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Sarvam Bulbul Speaker ID
+                  </label>
+                  <select
+                    value={voiceId}
+                    onChange={(e) => setVoiceId(e.target.value)}
+                    className="input-field w-full text-xs font-mono"
+                  >
+                    {SARVAM_SPEAKERS.map((spk) => (
+                      <option key={spk.id} value={spk.id}>
+                        {spk.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Voice Persona Display Name
                   </label>
                   <input
                     type="text"
@@ -307,19 +378,6 @@ export function AgentEditorModal({ agent, onClose }: AgentEditorModalProps) {
                     className="input-field w-full text-xs"
                   />
                 </div>
-              </div>
-
-              <div>
-                <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Bolna Remote Agent ID (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={bolnaAgentId}
-                  onChange={(e) => setBolnaAgentId(e.target.value)}
-                  placeholder="e.g. 550e8400-e29b-41d4-a716-446655440000"
-                  className="input-field w-full text-xs font-mono"
-                />
               </div>
 
               <div className="grid grid-cols-2 gap-3 pt-2">
@@ -341,7 +399,7 @@ export function AgentEditorModal({ agent, onClose }: AgentEditorModalProps) {
 
                 <div>
                   <div className="flex justify-between text-caption mb-1">
-                    <span style={{ color: 'var(--text-secondary)' }}>Speech Speed:</span>
+                    <span style={{ color: 'var(--text-secondary)' }}>Speech Pace:</span>
                     <span className="font-mono text-white">{speed}x</span>
                   </div>
                   <input
@@ -473,7 +531,7 @@ export function AgentEditorModal({ agent, onClose }: AgentEditorModalProps) {
           }}
         >
           <span className="text-caption" style={{ color: 'var(--text-tertiary)' }}>
-            Changes persist to local state & Supabase backend.
+            Changes persist to local state &amp; Supabase backend.
           </span>
 
           <div className="flex items-center gap-2">

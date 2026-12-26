@@ -12,6 +12,7 @@ export async function POST(req: Request) {
       const response = await orchestrate({
         messages: body.messages,
         currentBrief: body.currentBrief || null,
+        apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
       });
       return NextResponse.json({ success: true, ...response });
     }
@@ -26,22 +27,17 @@ export async function POST(req: Request) {
     const cleanPrompt = prompt.trim();
     const lower = cleanPrompt.toLowerCase();
 
-    // 1. Detect Operation Type
     const isPodcast = lower.includes('podcast') || lower.includes('episode') || lower.includes('interview') || lower.includes('soundcheck') || lower.includes('show notes');
     const isEvent = lower.includes('event') || lower.includes('conference') || lower.includes('summit') || lower.includes('symposium') || lower.includes('speaker') || lower.includes('agenda') || lower.includes('attendee');
 
     const domain: DomainType = isPodcast && !isEvent ? 'podcast' : 'event';
-
-    // 2. Detect whether the user is creating a NEW project/operation
     const isCreatingNew = lower.includes('create') || lower.includes('organize') || lower.includes('launch') || lower.includes('setup') || lower.includes('new');
 
-    // Extract potential title or use contextual naming
     let projectTitle = '';
     const titleMatch = cleanPrompt.match(/(?:create|organize|launch|for|titled|called)\s+(?:an?\s+)?["']?([^"',.]+?)["']?(?:\s+(?:conference|summit|event|podcast|episode|on|at|with)|$)/i);
-    
+
     if (titleMatch && titleMatch[1] && titleMatch[1].length > 3) {
       projectTitle = titleMatch[1].trim();
-      // Capitalize properly
       projectTitle = projectTitle.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
       if (!projectTitle.toLowerCase().includes('conference') && !projectTitle.toLowerCase().includes('summit') && !projectTitle.toLowerCase().includes('podcast')) {
         projectTitle += domain === 'event' ? ' Conference 2026' : ' Series';
@@ -50,14 +46,13 @@ export async function POST(req: Request) {
       projectTitle = domain === 'event' ? 'Autonomous AI Symposium 2026' : 'The Synthetic Frontier: Episode 45';
     }
 
-    // Determine or construct target project
     let targetProject: Project;
     let isNewProjectCreated = false;
 
     if (isCreatingNew) {
       isNewProjectCreated = true;
       const newProjectId = `proj-${Date.now().toString(36)}`;
-      
+
       const sampleSpeakers: EventSpeaker[] = [
         {
           id: `spk-${Date.now()}-1`,
@@ -65,11 +60,11 @@ export async function POST(req: Request) {
           title: 'Head of Voice Systems',
           company: 'HyperSpeech Labs',
           email: 'm.vance@hyperspeech.ai',
-          phone: '+1 (415) 555-0198',
-          sessionTitle: 'Full-Duplex Conversational LLM Telephony',
+          phone: '+91 98450 11220',
+          sessionTitle: 'Multilingual Indic Speech Intelligence',
           timeSlot: '10:00 AM - 10:45 AM',
-          stage: 'Main Auditorium',
-          status: 'pending_call',
+          stage: 'Kalam Grand Auditorium',
+          status: 'pending',
         },
         {
           id: `spk-${Date.now()}-2`,
@@ -77,11 +72,11 @@ export async function POST(req: Request) {
           title: 'Lead Speech Architect',
           company: 'OpenVoice Org',
           email: 'elena@openvoice.org',
-          phone: '+1 (206) 555-0288',
+          phone: '+91 98450 22330',
           sessionTitle: 'Sub-200ms Latency Multi-Agent Coordination',
           timeSlot: '11:15 AM - 12:00 PM',
-          stage: 'Main Auditorium',
-          status: 'pending_call',
+          stage: 'Kalam Grand Auditorium',
+          status: 'pending',
         }
       ];
 
@@ -93,9 +88,9 @@ export async function POST(req: Request) {
           topic: 'Low-latency Real-Time Audio Diffusion',
           episodeNumber: 45,
           email: 'aris@ultravoice.org',
-          phone: '+1 (415) 555-0722',
+          phone: '+91 98450 33440',
           status: 'booked',
-          recordingDate: 'Tomorrow at 02:00 PM EST',
+          recordingDate: 'Tomorrow at 02:00 PM IST',
         }
       ];
 
@@ -103,13 +98,15 @@ export async function POST(req: Request) {
         id: newProjectId,
         type: domain,
         title: projectTitle,
-        description: `Coordinated multi-agent operation for ${projectTitle}. Extracted from voice command: "${cleanPrompt}".`,
+        description: `Coordinated multi-agent operation for ${projectTitle}. Extracted from command: "${cleanPrompt}".`,
         date: domain === 'event' ? 'Dec 15 - 17, 2026' : 'Season 3 (Weekly)',
-        locationOrPlatform: domain === 'event' ? 'Moscone West Center, San Francisco' : 'Spotify, YouTube, Apple Podcasts',
+        locationOrPlatform: domain === 'event' ? 'Bengaluru International Convention Centre' : 'Spotify, YouTube, Apple Podcasts',
         status: 'active',
-        assignedAgentIds: agents
-          .filter((a: any) => a.domain === domain || a.domain === 'shared')
-          .map((a: any) => a.id),
+        assignedAgentIds: Array.isArray(agents)
+          ? (agents as { id: string; domain: string }[])
+              .filter((a) => a.domain === domain || a.domain === 'shared')
+              .map((a) => a.id)
+          : ['agent-aria', 'agent-chronos', 'agent-nova', 'agent-atlas'],
         metrics: {
           progressPercent: 15,
           tasksTotal: 4,
@@ -120,28 +117,40 @@ export async function POST(req: Request) {
         },
         speakers: domain === 'event' ? sampleSpeakers : undefined,
         guests: domain === 'podcast' ? sampleGuests : undefined,
-        tags: [domain.toUpperCase(), 'Voice AI', 'EchoFrame Orchestrated'],
+        tags: [domain.toUpperCase(), 'Sarvam AI', 'EchoFrame Orchestrated'],
       };
 
-      // Persist new project to DB if configured
       await persistProjectToDb(targetProject);
     } else {
-      // Pick existing project matching domain or title
-      targetProject = projects?.find((p: any) => p.type === domain) || projects?.[0] || {
-        id: 'proj-default',
-        title: projectTitle,
-        type: domain,
-      };
+      targetProject =
+        (projects as Project[] | undefined)?.find((p) => p.type === domain) ||
+        (projects as Project[] | undefined)?.[0] || {
+          id: 'proj-default',
+          title: projectTitle,
+          type: domain,
+          description: '',
+          date: '',
+          locationOrPlatform: '',
+          status: 'active',
+          assignedAgentIds: [],
+          metrics: {
+            progressPercent: 0,
+            tasksTotal: 0,
+            tasksCompleted: 0,
+            speakersOrGuestsCount: 0,
+            callsMadeCount: 0,
+          },
+          tags: [],
+        };
     }
 
-    // 3. Generate Structured Dependent Task Graph
     let steps: WorkflowStep[] = [];
     let summary = '';
     let speechFeedback = '';
 
     if (domain === 'event') {
-      summary = `Autonomous Event Setup & Coordinated Outreach for ${targetProject.title}`;
-      speechFeedback = `I have initialized ${targetProject.title}. Aria Vance has prepared keynote speaker outreach requiring your approval before placing phone calls. Chronos Webb is calculating the stage run-of-show buffer, and Atlas Reid will monitor the attendee hotline.`;
+      summary = `Autonomous Event Setup & Coordinated Operations for ${targetProject.title}`;
+      speechFeedback = `I have initialized ${targetProject.title}. Aria Vance has prepared speaker briefing notifications for your approval. Chronos Webb is validating stage timing buffers, and Nova Thorne is staging multilingual Sarvam stage announcements.`;
 
       const step1Id = `step-${Date.now()}-1`;
       const step2Id = `step-${Date.now()}-2`;
@@ -153,7 +162,7 @@ export async function POST(req: Request) {
           id: step1Id,
           agentId: 'agent-aria',
           title: 'Review Presentation Specs & Technical Riders for Keynotes',
-          description: 'Aria validates slide deck ratios (16:9 4K) and wireless audio microphone requirements.',
+          description: 'Aria validates slide deck ratios (16:9 4K) and wireless microphone requirements across all halls.',
           actionType: 'analysis',
           requiresHumanApproval: false,
           status: 'in_progress',
@@ -161,9 +170,9 @@ export async function POST(req: Request) {
         {
           id: step2Id,
           agentId: 'agent-aria',
-          title: 'Outbound Speaker Confirmation Phone Call to Dr. Marcus Vance',
-          description: 'Aria calls keynote speaker Dr. Marcus Vance (+1 415-555-0198) via Bolna telephony to confirm on-stage arrival.',
-          actionType: 'voice_call',
+          title: 'Dispatch Speaker Briefing & Check-In Notification',
+          description: 'Aria prepares and dispatches confirmation briefing to keynote speakers with hall check-in timings.',
+          actionType: 'email',
           requiresHumanApproval: true,
           dependsOn: [step1Id],
           status: 'awaiting_approval',
@@ -171,8 +180,8 @@ export async function POST(req: Request) {
         {
           id: step3Id,
           agentId: 'agent-chronos',
-          title: 'Rebalance Stage Run-of-Show and Lock Audio Transitions',
-          description: 'Chronos calculates buffer times, timing drift, and sends audio cues to the auditorium A/V booth.',
+          title: 'Rebalance Stage Run-of-Show and Lock Transition Buffers',
+          description: 'Chronos verifies zero hall/speaker overlaps and locks stage transition buffers across auditoriums.',
           actionType: 'schedule',
           requiresHumanApproval: false,
           dependsOn: [step2Id],
@@ -180,19 +189,18 @@ export async function POST(req: Request) {
         },
         {
           id: step4Id,
-          agentId: 'agent-atlas',
-          title: 'Deploy Real-Time Attendee Voice Concierge on Venue Hotline',
-          description: 'Atlas Reid activates the 24/7 hotline telephony stream for venue navigation and badge pickup kiosks.',
-          actionType: 'voice_call',
+          agentId: 'agent-nova',
+          title: 'Stage Multilingual Welcome & Housekeeping Announcements (Sarvam TTS)',
+          description: 'Nova Thorne generates English, Hindi, and Tamil welcome scripts for Stage Host playback.',
+          actionType: 'schedule',
           requiresHumanApproval: false,
           dependsOn: [step3Id],
           status: 'pending',
         },
       ];
     } else {
-      // Podcast Workflow
       summary = `End-to-End Podcast Production & Audio Mastering for ${targetProject.title}`;
-      speechFeedback = `Podcast episode pipeline initialized. Kaelen Voss is generating the research briefing dossier. Talia Brooks has queued the microphone soundcheck call for your sign-off, and Lyra Mercer will master the episode stems upon recording.`;
+      speechFeedback = `Podcast episode pipeline initialized. Kaelen Voss is generating the research briefing dossier. Talia Brooks has queued the acoustic check briefing for your sign-off, and Lyra Mercer will master the episode stems upon recording.`;
 
       const step1Id = `step-${Date.now()}-1`;
       const step2Id = `step-${Date.now()}-2`;
@@ -212,9 +220,9 @@ export async function POST(req: Request) {
         {
           id: step2Id,
           agentId: 'agent-talia',
-          title: 'Remote Acoustic & Microphone Soundcheck Call to Guest',
-          description: 'Talia dials guest (+1 415-555-0722) via Bolna to test room flutter, microphone gain, and send studio link.',
-          actionType: 'voice_call',
+          title: 'Send Remote Acoustic & Microphone Soundcheck Checklist to Guest',
+          description: 'Talia sends studio link, room flutter guidelines, and gain check instructions to the guest.',
+          actionType: 'email',
           requiresHumanApproval: true,
           dependsOn: [step1Id],
           status: 'awaiting_approval',
@@ -259,9 +267,10 @@ export async function POST(req: Request) {
       speechFeedback,
       createdProject: isNewProjectCreated ? targetProject : null,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Unknown error';
     return NextResponse.json(
-      { success: false, error: `Workflow orchestration error: ${err.message}` },
+      { success: false, error: `Workflow orchestration error: ${message}` },
       { status: 500 }
     );
   }

@@ -1,0 +1,176 @@
+import { z } from 'zod';
+
+export const SupportedLanguageSchema = z.enum([
+  'en-IN',
+  'hi-IN',
+  'ta-IN',
+  'te-IN',
+  'kn-IN',
+  'bn-IN',
+  'mr-IN',
+  'gu-IN',
+  'ml-IN',
+  'pa-IN',
+  'od-IN',
+]);
+
+export const IncidentCategorySchema = z.enum([
+  'av_tech',
+  'speaker',
+  'venue',
+  'vendor',
+  'crowd_safety',
+  'schedule',
+  'other',
+]);
+
+export const SeveritySchema = z.enum(['low', 'medium', 'high', 'critical']);
+
+export const CommandIntentTypeSchema = z.enum([
+  'speaker_delay',
+  'speaker_unavailable',
+  'hall_issue',
+  'av_incident',
+  'vendor_delay',
+  'schedule_shift',
+  'announcement_request',
+  'task_assignment',
+  'status_query',
+  'general_operation',
+]);
+
+export const ProposedTaskDraftSchema = z.object({
+  title: z.string().min(1),
+  description: z.string().min(1),
+  priority: SeveritySchema.default('medium'),
+  actionType: z
+    .enum([
+      'schedule_shift',
+      'notification_prep',
+      'incident_action',
+      'stage_announcement',
+      'database_update',
+      'calendar_shift',
+      'email_outreach',
+      'publish_content',
+    ])
+    .default('incident_action'),
+  assignedTeam: z.string().optional(),
+  assignedPersonHint: z.string().optional(),
+  hallHint: z.string().optional(),
+});
+
+export const StructuredCommandSchema = z.object({
+  intentType: CommandIntentTypeSchema,
+  summary: z.string().min(1),
+  language: z.string().default('en-IN'),
+  targetEntities: z.object({
+    speakers: z.array(z.string()).default([]),
+    halls: z.array(z.string()).default([]),
+    sessions: z.array(z.string()).default([]),
+    volunteers: z.array(z.string()).default([]),
+    vendors: z.array(z.string()).default([]),
+  }),
+  delayMinutes: z.number().int().min(0).max(720).nullable().optional(),
+  newTime: z.string().nullable().optional(),
+  targetHall: z.string().nullable().optional(),
+  severity: SeveritySchema.default('medium'),
+  incidentCategory: IncidentCategorySchema.default('other'),
+  shouldCreateIncident: z.boolean().default(false),
+  shouldProposeScheduleChange: z.boolean().default(false),
+  shouldDraftAnnouncement: z.boolean().default(false),
+  announcementType: z
+    .enum([
+      'speaker_intro',
+      'session_intro',
+      'session_closing',
+      'speaker_transition',
+      'break',
+      'schedule_change',
+      'venue_change',
+      'custom',
+    ])
+    .optional(),
+  suggestedTasks: z.array(ProposedTaskDraftSchema).default([]),
+  confidence: z.number().min(0).max(1).default(0.8),
+  reasoning: z.string().default(''),
+});
+
+export const VoiceIncidentSchema = z.object({
+  title: z.string().min(1),
+  description: z.string().min(1),
+  category: IncidentCategorySchema,
+  severity: SeveritySchema,
+  location: z.string().min(1),
+  hallName: z.string().nullable().optional(),
+  sessionTitle: z.string().nullable().optional(),
+  speakerName: z.string().nullable().optional(),
+  vendorName: z.string().nullable().optional(),
+  recommendedTeam: z.string().nullable().optional(),
+  immediateActions: z.array(z.string()).default([]),
+});
+
+export const AudienceAssistantSchema = z.object({
+  answer: z.string().min(1),
+  language: z.string().default('en-IN'),
+  grounded: z.boolean().default(true),
+  available: z.boolean().default(true),
+  redirectToOrganizer: z.boolean().default(false),
+  sourcesUsed: z
+    .array(
+      z.enum([
+        'event_overview',
+        'agenda',
+        'speakers',
+        'halls',
+        'venue_details',
+        'faqs',
+        'announcements',
+        'none',
+      ])
+    )
+    .default([]),
+  suggestedFollowUps: z.array(z.string()).default([]),
+});
+
+export const AnnouncementGenSchema = z.object({
+  script: z.string().min(1),
+  language: z.string().default('en-IN'),
+  type: z.enum([
+    'speaker_intro',
+    'session_intro',
+    'session_closing',
+    'speaker_transition',
+    'break',
+    'schedule_change',
+    'venue_change',
+    'custom',
+  ]),
+  tone: z.string().default('warm and authoritative'),
+  estimatedDurationSeconds: z.number().int().min(5).max(300).default(25),
+  highlights: z.array(z.string()).default([]),
+});
+
+export const QaClassificationSchema = z.object({
+  category: z.enum([
+    'technical',
+    'schedule',
+    'logistics',
+    'speaker',
+    'career',
+    'rules',
+    'general',
+  ]),
+  isDuplicate: z.boolean().default(false),
+  duplicateGroupId: z.string().nullable().default(null),
+  matchedQuestionId: z.string().nullable().default(null),
+  similarityReason: z.string().nullable().optional(),
+  suggestedPriority: z.enum(['normal', 'high', 'pinned']).default('normal'),
+  cleanSummary: z.string().min(1),
+});
+
+export type StructuredCommand = z.infer<typeof StructuredCommandSchema>;
+export type VoiceIncident = z.infer<typeof VoiceIncidentSchema>;
+export type AudienceAssistantResult = z.infer<typeof AudienceAssistantSchema>;
+export type AnnouncementGenResult = z.infer<typeof AnnouncementGenSchema>;
+export type QaClassificationResult = z.infer<typeof QaClassificationSchema>;

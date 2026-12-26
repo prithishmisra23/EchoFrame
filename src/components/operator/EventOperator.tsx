@@ -19,6 +19,7 @@ import {
   Clock,
   Globe,
   ChevronRight,
+  Mic2,
 } from 'lucide-react';
 import { ConversationMessage, EventBrief } from '@/lib/types';
 
@@ -104,7 +105,12 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
     conversationPhase,
     setConversationPhase,
     launchEventFromBrief,
+    setActiveTab,
+    projects,
+    selectedProjectId,
   } = useEchoFrame();
+
+  const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0];
 
   const [inputVal, setInputVal] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -496,6 +502,32 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
 
         {/* Example Prompts Cards */}
         <div className="w-full max-w-2xl text-left space-y-2.5">
+          {activeProject && (
+            <div
+              className="mb-4 p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+              style={{
+                background: 'var(--bg-surface-1)',
+                borderColor: 'var(--accent-border)',
+              }}
+            >
+              <div className="flex items-center gap-2 text-xs text-zinc-200">
+                <span className="status-dot status-dot-live" />
+                <span>
+                  Managing live event: <strong className="text-white">{activeProject.title}</strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('command')}
+                className="btn-secondary flex items-center gap-1.5 text-xs self-start sm:self-auto"
+                style={{ padding: '5px 12px' }}
+              >
+                <Mic2 className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                <span>Live Event Command</span>
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            </div>
+          )}
           <div className="text-[11px] font-semibold tracking-wider uppercase text-zinc-500 px-1">
             Or click a sample brief to get started:
           </div>
@@ -583,6 +615,20 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
           </div>
 
           {/* Toggle Brief Panel */}
+          <button
+            onClick={() => setActiveTab('command')}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors"
+            style={{
+              background: 'var(--bg-surface-1)',
+              borderColor: 'var(--accent-border)',
+              color: 'var(--accent)',
+            }}
+            title="Jump to Sarvam AI Live Voice Command & Conflict Intelligence"
+          >
+            <Mic2 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Live Event Command</span>
+          </button>
+
           {eventBrief && (
             <button
               onClick={() => setShowBriefPanel(!showBriefPanel)}
@@ -991,7 +1037,7 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
                 <span className="text-xs font-semibold">Launch Operations Pipeline</span>
               </button>
               <p className="text-[10px] text-center text-zinc-500">
-                Spawns tasks, enables phone calls, and opens live execution board.
+                Spawns tasks, updates the shared event schedule, and opens live operations.
               </p>
             </div>
           </div>

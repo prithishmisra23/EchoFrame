@@ -2,44 +2,50 @@
 
 import React, { useState } from 'react';
 import { useEchoFrame } from '@/lib/store';
-import { 
-  Activity, 
-  PhoneCall, 
-  ShieldAlert, 
+import {
+  Activity,
+  AlertOctagon,
+  CalendarClock,
+  Radio,
+  ShieldAlert,
 } from 'lucide-react';
 
 export function RecentActivityFeed() {
   const { activityLogs, setActiveApprovalTask, tasks, setActiveTab } = useEchoFrame();
-  const [filter, setFilter] = useState<'all' | 'calls' | 'approvals' | 'tasks'>('all');
+  const [filter, setFilter] = useState<'all' | 'incidents' | 'schedule' | 'approvals'>('all');
 
   const filteredLogs = activityLogs.filter((log) => {
-    if (filter === 'calls') return log.type.includes('call');
+    if (filter === 'incidents') return log.type === 'incident_updated' || log.type === 'alert';
+    if (filter === 'schedule') return log.type === 'schedule_updated' || log.type === 'announcement_played';
     if (filter === 'approvals') return log.type.includes('approval');
-    if (filter === 'tasks') return log.type === 'task_created' || log.type === 'alert';
     return true;
   });
 
   const filters = [
     { id: 'all' as const, label: `All (${activityLogs.length})` },
-    { id: 'calls' as const, label: 'Calls' },
+    { id: 'incidents' as const, label: 'Incidents' },
+    { id: 'schedule' as const, label: 'Schedule & PA' },
     { id: 'approvals' as const, label: 'Approvals' },
   ];
 
   return (
     <div className="surface-card p-5">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+      <div
+        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4"
+        style={{ borderBottom: '1px solid var(--border-subtle)' }}
+      >
         <div>
           <div className="flex items-center gap-2">
             <span className="status-dot status-dot-live" />
             <h3 className="text-subheading">Activity Stream</h3>
           </div>
           <p className="text-caption mt-0.5">
-            Real-time agent telemetry, telephony sessions, and supervisor actions.
+            Real-time incident updates, schedule shifts, Sarvam AI broadcasts, and human approvals.
           </p>
         </div>
 
-        <div className="flex items-center gap-1 self-start sm:self-auto">
+        <div className="flex items-center gap-1 self-start sm:self-auto flex-wrap">
           {filters.map((f) => (
             <button
               key={f.id}
@@ -67,24 +73,29 @@ export function RecentActivityFeed() {
           </div>
         ) : (
           filteredLogs.map((log) => {
-            const isCall = log.type.includes('call');
+            const isIncident = log.type === 'incident_updated' || log.type === 'alert';
             const isApproval = log.type.includes('approval');
-            const isAlert = log.type === 'alert';
+            const isSchedule = log.type === 'schedule_updated';
+            const isAnnouncement = log.type === 'announcement_played';
 
-            const iconColor = isCall
+            const iconColor = isAnnouncement
               ? '#2dd4bf'
               : isApproval
               ? '#fbbf24'
-              : isAlert
+              : isIncident
               ? '#f87171'
+              : isSchedule
+              ? '#60a5fa'
               : 'var(--accent)';
 
-            const iconBg = isCall
+            const iconBg = isAnnouncement
               ? 'rgba(45, 212, 191, 0.08)'
               : isApproval
               ? 'rgba(251, 191, 36, 0.08)'
-              : isAlert
+              : isIncident
               ? 'rgba(248, 113, 113, 0.08)'
+              : isSchedule
+              ? 'rgba(96, 165, 250, 0.08)'
               : 'var(--accent-subtle)';
 
             return (
@@ -100,10 +111,14 @@ export function RecentActivityFeed() {
                     className="mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md"
                     style={{ background: iconBg, color: iconColor }}
                   >
-                    {isCall ? (
-                      <PhoneCall className="h-3 w-3" />
+                    {isAnnouncement ? (
+                      <Radio className="h-3 w-3" />
                     ) : isApproval ? (
                       <ShieldAlert className="h-3 w-3" />
+                    ) : isIncident ? (
+                      <AlertOctagon className="h-3 w-3" />
+                    ) : isSchedule ? (
+                      <CalendarClock className="h-3 w-3" />
                     ) : (
                       <Activity className="h-3 w-3" />
                     )}
@@ -149,8 +164,8 @@ export function RecentActivityFeed() {
                       const relatedTask = tasks.find((t) => t.status === 'awaiting_approval');
                       if (relatedTask) {
                         setActiveApprovalTask(relatedTask);
-                        setActiveTab('operations');
                       }
+                      setActiveTab('operations');
                     }}
                     className="flex-shrink-0 badge badge-warning cursor-pointer transition-default"
                     style={{ fontSize: '10px', padding: '3px 8px' }}

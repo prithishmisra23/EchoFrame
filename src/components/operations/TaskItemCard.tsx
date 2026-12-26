@@ -3,14 +3,20 @@
 import React from 'react';
 import { Task, TaskPriority } from '@/lib/types';
 import { useEchoFrame } from '@/lib/store';
-import { 
-  PhoneCall, 
-  Calendar, 
-  Mail, 
-  Database, 
-  ShieldAlert, 
+import {
+  PhoneCall,
+  Calendar,
+  Mail,
+  Database,
+  ShieldAlert,
   ArrowRight,
-  Sparkles
+  Clock,
+  MapPin,
+  UserCheck,
+  CheckCircle2,
+  AlertTriangle,
+  Megaphone,
+  Bell,
 } from 'lucide-react';
 
 interface TaskItemCardProps {
@@ -25,16 +31,13 @@ export function TaskItemCard({ task, onReviewApproval, onInspectExecution }: Tas
 
   const isAwaitingApproval = task.status === 'awaiting_approval';
   const isInProgress = task.status === 'in_progress';
-  const isCompleted = task.status === 'completed';
 
   const getPriorityBadge = (priority: TaskPriority) => {
     switch (priority) {
       case 'critical':
-        return 'badge-danger';
+        return 'badge-error';
       case 'high':
         return 'badge-warning';
-      case 'medium':
-        return 'badge-neutral';
       default:
         return 'badge-neutral';
     }
@@ -45,9 +48,17 @@ export function TaskItemCard({ task, onReviewApproval, onInspectExecution }: Tas
       case 'voice_call':
         return <PhoneCall className="h-3 w-3 text-emerald-400" />;
       case 'calendar_shift':
+      case 'schedule_shift':
         return <Calendar className="h-3 w-3 text-blue-400" />;
       case 'email_outreach':
         return <Mail className="h-3 w-3 text-purple-400" />;
+      case 'notification_prep':
+        return <Bell className="h-3 w-3 text-amber-400" />;
+      case 'incident_action':
+        return <AlertTriangle className="h-3 w-3 text-red-400" />;
+      case 'stage_announcement':
+      case 'publish_content':
+        return <Megaphone className="h-3 w-3 text-emerald-400" />;
       default:
         return <Database className="h-3 w-3 text-zinc-400" />;
     }
@@ -56,9 +67,7 @@ export function TaskItemCard({ task, onReviewApproval, onInspectExecution }: Tas
   return (
     <div
       className={`rounded-lg p-3.5 transition-all flex flex-col justify-between gap-2.5 ${
-        isAwaitingApproval
-          ? 'ring-1 ring-amber-500/30 shadow-sm'
-          : ''
+        isAwaitingApproval ? 'ring-1 ring-amber-500/30 shadow-sm' : ''
       }`}
       style={{
         background: isAwaitingApproval
@@ -79,7 +88,10 @@ export function TaskItemCard({ task, onReviewApproval, onInspectExecution }: Tas
         {/* Top Header: Priority, Action Type & Project */}
         <div className="flex items-center justify-between gap-2 mb-2">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className={`badge ${getPriorityBadge(task.priority)} uppercase`} style={{ fontSize: '9px', padding: '1px 6px' }}>
+            <span
+              className={`badge ${getPriorityBadge(task.priority)} uppercase`}
+              style={{ fontSize: '9px', padding: '1px 6px' }}
+            >
               {task.priority}
             </span>
 
@@ -93,7 +105,7 @@ export function TaskItemCard({ task, onReviewApproval, onInspectExecution }: Tas
                 }}
               >
                 {getActionIcon()}
-                <span className="capitalize">{task.actionPayload.actionType.replace('_', ' ')}</span>
+                <span className="capitalize">{task.actionPayload.actionType.replace(/_/g, ' ')}</span>
               </span>
             )}
           </div>
@@ -104,16 +116,74 @@ export function TaskItemCard({ task, onReviewApproval, onInspectExecution }: Tas
         </div>
 
         {/* Task Title */}
-        <h4 className="text-xs font-medium text-white leading-snug line-clamp-2">
-          {task.title}
-        </h4>
+        <h4 className="text-xs font-medium text-white leading-snug line-clamp-2">{task.title}</h4>
 
         {/* Description snippet */}
         <p className="mt-1 text-[11px] line-clamp-2 leading-relaxed" style={{ color: 'var(--text-tertiary)' }}>
           {task.description}
         </p>
 
-        {/* Dependencies badge if task is blocked or waiting */}
+        {/* Operational Metadata Badges: Hall, Due Date, Assignee, Verified */}
+        {(task.hall || task.dueDate || task.assignedPersonName || task.assignedTeam || task.completionVerified) && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {task.hall && (
+              <span
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px]"
+                style={{
+                  background: 'var(--bg-surface-0)',
+                  border: '1px solid var(--border-subtle)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <MapPin className="h-2.5 w-2.5 text-emerald-400" />
+                <span className="truncate max-w-[110px]">{task.hall}</span>
+              </span>
+            )}
+
+            {task.dueDate && (
+              <span
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px]"
+                style={{
+                  background: 'var(--bg-surface-0)',
+                  border: '1px solid var(--border-subtle)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <Clock className="h-2.5 w-2.5 text-amber-400" />
+                <span>{task.dueDate}</span>
+              </span>
+            )}
+
+            {(task.assignedPersonName || task.assignedTeam) && (
+              <span
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px]"
+                style={{
+                  background: 'var(--bg-surface-0)',
+                  border: '1px solid var(--border-subtle)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <UserCheck className="h-2.5 w-2.5 text-blue-400" />
+                <span className="truncate max-w-[120px]">
+                  {task.assignedPersonName || task.assignedTeam}
+                </span>
+              </span>
+            )}
+
+            {task.completionVerified && (
+              <span
+                className="badge badge-accent inline-flex items-center gap-1"
+                style={{ fontSize: '9px', padding: '1px 6px' }}
+                title={task.verifiedBy ? `Verified by ${task.verifiedBy}` : 'Completion Verified'}
+              >
+                <CheckCircle2 className="h-2.5 w-2.5" />
+                <span>Verified</span>
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Dependencies badge */}
         {task.dependsOn && task.dependsOn.length > 0 && (
           <div
             className="mt-2 flex items-center gap-1.5 text-[10px] rounded px-2 py-1"
@@ -159,17 +229,17 @@ export function TaskItemCard({ task, onReviewApproval, onInspectExecution }: Tas
         className="pt-2 flex items-center justify-between gap-2"
         style={{ borderTop: '1px solid var(--border-subtle)' }}
       >
-        {/* Assigned Agent */}
-        {agent && (
+        {agent ? (
           <div className="flex items-center gap-1.5" title={`Assigned to ${agent.name}`}>
             <span className="text-sm">{agent.avatar}</span>
             <span className="text-[11px] font-medium text-zinc-300 truncate max-w-[80px]">
               {agent.name.split(' ')[0]}
             </span>
           </div>
+        ) : (
+          <span className="text-[11px] text-zinc-500">Ops Team</span>
         )}
 
-        {/* Action button */}
         {isAwaitingApproval ? (
           <button
             onClick={() => onReviewApproval(task)}

@@ -2,17 +2,16 @@
 
 import React, { useState } from 'react';
 import { useEchoFrame } from '@/lib/store';
-import { Agent, DomainType } from '@/lib/types';
+import { Agent } from '@/lib/types';
 import { AgentCard } from './AgentCard';
 import { AgentEditorModal } from './AgentEditorModal';
 import { VoicePreviewModal } from './VoicePreviewModal';
-import { 
-  Bot, 
-  Search, 
-  Plus, 
-  Calendar, 
+import {
+  Bot,
+  Search,
+  Plus,
+  Calendar,
   Headphones,
-  SlidersHorizontal
 } from 'lucide-react';
 
 export function AgentStudio() {
@@ -48,7 +47,8 @@ export function AgentStudio() {
       role: 'custom',
       avatar: '🤖',
       autonomyLevel: 'require_approval',
-      systemPrompt: 'You are a specialized EchoFrame agent coordinated across events and podcasts.',
+      systemPrompt:
+        'You are a specialized EchoFrame agent powered by Sarvam AI across live events and productions.',
     });
     setEditingAgent(created);
   };
@@ -68,7 +68,7 @@ export function AgentStudio() {
             </span>
           </div>
           <p className="text-body mt-1">
-            Configure system prompts, voice personas, knowledge sources, and governance policies for each specialized AI worker.
+            Configure system prompts, Sarvam AI / Web Speech voice personas, knowledge sources, and governance policies for each specialized AI worker.
           </p>
         </div>
 

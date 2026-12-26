@@ -1,8 +1,26 @@
 export type DomainType = 'event' | 'podcast' | 'shared';
 
-export type EchoFrameTab = 'operator' | 'dashboard' | 'agents' | 'command' | 'operations' | 'projects' | 'stage-host' | 'attendees' | 'settings';
+export type EchoFrameTab =
+  | 'operator'
+  | 'dashboard'
+  | 'operations'
+  | 'stage-host'
+  | 'attendees'
+  | 'command'
+  | 'agents'
+  | 'projects'
+  | 'settings';
 
-export type AgentRole = 
+export type IndicLanguageCode =
+  | 'en-IN'
+  | 'hi-IN'
+  | 'ta-IN'
+  | 'te-IN'
+  | 'kn-IN'
+  | 'bn-IN'
+  | 'mr-IN';
+
+export type AgentRole =
   // Event Agents
   | 'speaker_coordination'
   | 'attendee_support'
@@ -50,9 +68,10 @@ export interface Agent {
   status: AgentStatus;
   autonomyLevel: AutonomyLevel;
   voiceConfig: {
-    provider: 'bolna' | 'elevenlabs' | 'deepgram' | 'openai';
+    provider: 'sarvam' | 'browser';
     voiceId: string;
     voiceName: string;
+    language?: IndicLanguageCode;
     pitch: number;
     speed: number;
     temperature: number;
@@ -60,14 +79,21 @@ export interface Agent {
   systemPrompt: string;
   tools: AgentTool[];
   knowledgeDocs: AgentKnowledgeDoc[];
-  bolnaAgentId?: string;
-  bolnaSynced: boolean;
   totalCallsCompleted: number;
   totalTasksResolved: number;
   assignedProjectIds: string[];
 }
 
 export type ProjectType = 'event' | 'podcast';
+
+export interface EventHall {
+  id: string;
+  name: string;
+  capacity: number;
+  zone: string;
+  avEquipment: string[];
+  status: 'operational' | 'issue' | 'maintenance' | 'standby';
+}
 
 export interface EventSpeaker {
   id: string;
@@ -76,10 +102,13 @@ export interface EventSpeaker {
   company: string;
   email: string;
   phone: string;
+  bio?: string;
   sessionTitle: string;
   timeSlot: string;
   stage: string;
-  status: 'confirmed' | 'pending_call' | 'call_scheduled' | 'declined';
+  status: 'confirmed' | 'pending' | 'unavailable' | 'delayed' | 'declined';
+  delayMinutes?: number;
+  notes?: string;
   lastAgentContact?: string;
 }
 
@@ -93,7 +122,7 @@ export interface EventAttendee {
   teamName?: string;
   ticketTier?: string;
   badgeCode: string;
-  languagePref?: 'en' | 'hi' | 'ta';
+  languagePref?: 'en' | 'hi' | 'ta' | 'te' | 'kn' | 'bn' | 'mr';
   checkInStatus: 'checked_in' | 'registered' | 'pending';
   lastAiInteraction?: string;
 }
@@ -110,6 +139,11 @@ export interface EventVenueDetails {
   wifiSsid: string;
   wifiPassword?: string;
   emergencyContact?: string;
+  registrationLocation?: string;
+  cafeteriaLocation?: string;
+  eventTimings?: string;
+  rules?: string[];
+  helpDeskLocation?: string;
   zones?: EventVenueZone[];
 }
 
@@ -117,6 +151,32 @@ export interface EventFaq {
   question: string;
   answer: string;
   category: 'schedule' | 'wifi' | 'venue' | 'rules' | 'mentors' | 'food';
+}
+
+export interface Volunteer {
+  id: string;
+  name: string;
+  role: string;
+  team: string;
+  assignedHall: string;
+  phone: string;
+  email: string;
+  availability: 'available' | 'busy' | 'off_duty';
+  currentTaskId?: string;
+}
+
+export interface Vendor {
+  id: string;
+  name: string;
+  serviceCategory: string;
+  contactName: string;
+  phone: string;
+  email: string;
+  assignedLocation: string;
+  deliveryStatus: 'scheduled' | 'in_transit' | 'delivered' | 'delayed' | 'issue';
+  outstandingRequirements: string[];
+  linkedIncidentIds: string[];
+  operationalNotes: string;
 }
 
 export interface PodcastGuest {
@@ -134,11 +194,17 @@ export interface PodcastGuest {
 export interface AgendaItem {
   id: string;
   time: string;
+  endTime?: string;
+  day?: string;
   title: string;
+  description?: string;
   speaker: string;
+  speakerId?: string;
   stage: string;
-  status: 'upcoming' | 'live' | 'completed' | 'delayed';
+  hallId?: string;
+  status: 'upcoming' | 'live' | 'completed' | 'delayed' | 'cancelled';
   durationMinutes: number;
+  track?: string;
 }
 
 export interface Project {
@@ -158,8 +224,11 @@ export interface Project {
     registeredAttendeesCount?: number;
     callsMadeCount: number;
   };
+  halls?: EventHall[];
   speakers?: EventSpeaker[];
   attendees?: EventAttendee[];
+  volunteers?: Volunteer[];
+  vendors?: Vendor[];
   guests?: PodcastGuest[];
   agenda?: AgendaItem[];
   venueDetails?: EventVenueDetails;
@@ -172,16 +241,30 @@ export type TaskStatus = 'backlog' | 'in_progress' | 'awaiting_approval' | 'comp
 export type TaskPriority = 'low' | 'medium' | 'high' | 'critical';
 
 export interface TaskActionPayload {
-  actionType: 'voice_call' | 'email_outreach' | 'calendar_shift' | 'publish_content' | 'database_update';
+  actionType:
+    | 'voice_call'
+    | 'email_outreach'
+    | 'calendar_shift'
+    | 'publish_content'
+    | 'database_update'
+    | 'schedule_shift'
+    | 'notification_prep'
+    | 'incident_action'
+    | 'stage_announcement';
   recipient?: string;
   phone?: string;
   subject?: string;
   messageContent?: string;
   proposedChanges?: Record<string, any>;
-  bolnaAgentId?: string;
 }
 
-export type TaskLifecycleState = 'planned' | 'awaiting_approval' | 'queued' | 'executing' | 'succeeded' | 'failed';
+export type TaskLifecycleState =
+  | 'planned'
+  | 'awaiting_approval'
+  | 'queued'
+  | 'executing'
+  | 'succeeded'
+  | 'failed';
 
 export interface Task {
   id: string;
@@ -196,6 +279,13 @@ export interface Task {
   priority: TaskPriority;
   createdAt: string;
   completedAt?: string;
+  dueDate?: string;
+  assignedPersonId?: string;
+  assignedPersonName?: string;
+  assignedTeam?: string;
+  hall?: string;
+  completionVerified?: boolean;
+  verifiedBy?: string;
   actionPayload?: TaskActionPayload;
   requiresApproval: boolean;
   approvalStatus?: 'pending' | 'approved' | 'rejected';
@@ -203,12 +293,12 @@ export interface Task {
   provider?: string;
   result?: any;
   error?: string;
+  executionId?: string;
   executionLog: {
     timestamp: string;
     message: string;
     level: 'info' | 'action' | 'warning' | 'success';
   }[];
-  bolnaExecutionId?: string;
 }
 
 export interface ActivityLogItem {
@@ -220,19 +310,22 @@ export interface ActivityLogItem {
   domain: DomainType;
   projectId?: string;
   projectTitle?: string;
-  type: 'call_completed' | 'call_started' | 'task_created' | 'approval_requested' | 'approval_granted' | 'alert' | 'agent_sync';
+  type:
+    | 'call_completed'
+    | 'call_started'
+    | 'task_created'
+    | 'approval_requested'
+    | 'approval_granted'
+    | 'alert'
+    | 'agent_sync'
+    | 'incident_updated'
+    | 'announcement_played'
+    | 'schedule_updated';
   message: string;
   details?: string;
 }
 
-export interface BolnaCallPayload {
-  agent_id: string;
-  recipient_phone_number: string;
-  recipient_name?: string;
-  context_data?: Record<string, any>;
-}
-
-export interface BolnaExecutionResult {
+export interface ExecutionResult {
   execution_id: string;
   agent_id: string;
   status: 'queued' | 'ringing' | 'in_progress' | 'completed' | 'failed';
@@ -248,6 +341,162 @@ export interface BolnaExecutionResult {
   is_sandbox?: boolean;
   provider?: string;
   error?: string;
+}
+
+export interface SarvamSettings {
+  apiKey: string;
+  defaultLanguage: IndicLanguageCode;
+  defaultVoiceId: string;
+  ttsModel: string;
+  sttModel: string;
+  llmModel: string;
+  sandboxMode: boolean;
+}
+
+export type IncidentStatus =
+  | 'REPORTED'
+  | 'TRIAGED'
+  | 'ASSIGNED'
+  | 'IN_PROGRESS'
+  | 'RESOLVED'
+  | 'VERIFIED';
+
+export interface IncidentHistoryEntry {
+  timestamp: string;
+  actor: string;
+  action: string;
+  details?: string;
+}
+
+export interface Incident {
+  id: string;
+  projectId: string;
+  projectTitle?: string;
+  title: string;
+  description: string;
+  category: 'av_tech' | 'speaker' | 'venue' | 'vendor' | 'crowd_safety' | 'schedule' | 'other';
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  location: string;
+  hallId?: string;
+  relatedSessionId?: string;
+  relatedSessionTitle?: string;
+  responsiblePersonId?: string;
+  responsiblePersonName?: string;
+  createdAt: string;
+  deadline?: string;
+  status: IncidentStatus;
+  evidence: string[];
+  resolutionNotes?: string;
+  sourceTranscript?: string;
+  history: IncidentHistoryEntry[];
+}
+
+export type AnnouncementType =
+  | 'speaker_intro'
+  | 'session_intro'
+  | 'session_closing'
+  | 'speaker_transition'
+  | 'break'
+  | 'schedule_change'
+  | 'venue_change'
+  | 'custom';
+
+export interface Announcement {
+  id: string;
+  projectId: string;
+  hallId?: string;
+  hallName?: string;
+  sessionId?: string;
+  sessionTitle?: string;
+  type: AnnouncementType;
+  language: IndicLanguageCode;
+  voiceId: string;
+  script: string;
+  status: 'draft' | 'approved' | 'played';
+  createdAt: string;
+  approvedAt?: string;
+  playedAt?: string;
+  sourceProposalId?: string;
+}
+
+export interface QaQuestion {
+  id: string;
+  projectId: string;
+  sessionId?: string;
+  sessionTitle?: string;
+  attendeeName: string;
+  questionText: string;
+  category: string;
+  duplicateGroupId?: string;
+  similarCount: number;
+  status: 'pending' | 'approved' | 'rejected' | 'answered';
+  priority: 'normal' | 'high' | 'pinned';
+  createdAt: string;
+  moderatorNote?: string;
+}
+
+export interface EventConflict {
+  id: string;
+  projectId: string;
+  type:
+    | 'speaker_overlap'
+    | 'hall_overlap'
+    | 'duration_exceeded'
+    | 'missing_speaker'
+    | 'missing_volunteer'
+    | 'vendor_conflict'
+    | 'dependency_blocked';
+  severity: 'warning' | 'critical';
+  title: string;
+  description: string;
+  affectedSessionIds?: string[];
+  affectedTaskIds?: string[];
+  affectedEntityNames: string[];
+  suggestedFix?: string;
+}
+
+export interface ProposedScheduleUpdate {
+  sessionId: string;
+  sessionTitle: string;
+  hall: string;
+  oldTime: string;
+  newTime: string;
+  oldStatus: string;
+  newStatus: string;
+  newSpeaker?: string;
+  reason: string;
+}
+
+export interface ProposedSpeakerUpdate {
+  speakerId: string;
+  speakerName: string;
+  newStatus: EventSpeaker['status'];
+  delayMinutes?: number;
+}
+
+export interface OperationalProposal {
+  id: string;
+  projectId: string;
+  sourceInstruction: string;
+  sourceTranscript?: string;
+  extractedIntent: Record<string, any>;
+  entityResolution: {
+    matchedEntities: any[];
+    ambiguous: boolean;
+    candidates: any[];
+    clarificationNeeded?: string;
+  };
+  detectedConflicts: EventConflict[];
+  proposedScheduleUpdates?: ProposedScheduleUpdate[];
+  proposedSpeakerUpdate?: ProposedSpeakerUpdate;
+  proposedIncident?: Partial<Incident>;
+  proposedTasks?: Partial<Task>[];
+  proposedAnnouncement?: Partial<Announcement>;
+  requiresApproval: boolean;
+  status: 'pending_approval' | 'approved' | 'rejected';
+  createdAt: string;
+  resolvedAt?: string;
+  relatedIncidentId?: string;
 }
 
 export interface WorkflowStep {

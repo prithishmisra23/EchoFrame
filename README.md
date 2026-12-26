@@ -1,86 +1,63 @@
-# 🎙️ EchoFrame — Multi-Agent Voice AI Orchestration Platform
+# 🎙️ EchoFrame — Sarvam-First AI Event Operating System
 
-> **A coordinated team of specialized AI agents for live events & podcast productions**  
-> Live demo: **[echoframee.vercel.app](https://echoframee.vercel.app)**  
-> Stack: Next.js · TypeScript · Supabase · Bolna Voice AI · Sarvam AI (Bulbul v4 Flash)
+> **An end-to-end, multilingual AI Event Operating System for live conferences, hackathons, and productions**  
+> Stack: Next.js (App Router) · TypeScript · Zod · Sarvam AI (Bulbul TTS, Saarika STT, Sarvam 105B) · Supabase Postgres
 
 ---
 
 ## 🌟 Overview
 
-Instead of relying on a single generic chatbot, **EchoFrame** deploys a coordinated squad of specialized AI agents. Each agent is purpose-built with tailored system prompts, voice personas, RAG knowledge bases, and permission-gated tools — orchestrated from a single command center.
+**EchoFrame** unifies event planning, live operational incident management, conflict detection, AI stage hosting, and grounded attendee assistance inside a single shared-data platform powered by **Sarvam AI**.
 
-**Flagship demo**: *Think for Bharat 1.0* — a national 24-hour AI hackathon at Bharat Mandapam, New Delhi with 2,400+ hackers, mentors, and judges. EchoFrame manages stage PA announcements, attendee personal AI concierges, speaker coordination, and live ops — all in Hindi, English, and Tamil.
+**Flagship demo**: *Think for Bharat 1.0* — a national 24-hour AI hackathon at Bharat Mandapam, New Delhi with 2,400+ attendees across 4 halls (*Kalam Grand Auditorium*, *Ramanujan Tech Arena*, *Aryabhata Hackers Bay*, and *Hall B*), complete with speakers, volunteers, vendors, live incidents, stage announcements, and attendee Q&A.
 
 ---
 
-## ⚡ Feature Map
+## ⚡ Core Architecture & Modules
 
-### 1. 🤖 Event Operator (Conversational AI Planner)
-- Chat with the AI planner in natural language to design your event: just describe it in English, Hindi, or Tamil
-- Five quick-start briefs for common event types (National Hackathon, Global Summit, Podcast, etc.)
-- The AI extracts structured data (date, venue, speakers, tracks, budget) and proposes an agent team and task plan
-- One-click to launch the full multi-agent team with tasks pre-loaded in the Operations board
+### 1. 📊 Live Event Health Dashboard
+- Real-time **Overall Event Health Score** computed from open critical incidents, detected schedule/resource conflicts, overdue tasks, speaker availability, and vendor delivery status
+- Live & upcoming sessions across halls
+- Operational incident breakdown by severity & lifecycle status
+- Pending approvals (operational tasks + intelligence proposals) and overdue tasks
+- Volunteer availability (`available` / `busy` / `off_duty`), Vendor delivery status, and Speaker readiness breakdowns
+- Critical alerts & detected conflicts with direct links to resolve in **Voice Command** or **Operations**
 
-### 2. 🎭 AI Stage Host — Live PA & Announcements
-- **Real microphone integration** via Web Audio API with VU meter and device enumeration
-- **In-Ear Monitor (IEM) rehearsal**: hear the script in your earphone before going live
-- **Sarvam AI Bulbul v4 Flash** multilingual TTS in Hindi (hi-IN), Indian English (en-IN), and Tamil (ta-IN)
-- 8 pre-built Think for Bharat announcement presets (Grand Inauguration, Hackathon Kickoff, Code Freeze Alert, Awards Ceremony, etc.)
-- **Stage Broadcast Telemetry**: live log of every PA broadcast with timestamps
-- Master Run-of-Show timeline with 11 agenda items — navigate sessions with Prev/Next
-- Speaker introduction script auto-generator (pulls from project's speaker list)
-- Language-aware voice selector (Simran, Shubh, Aditya, Anand for Hindi; Gokul, Vijay for Tamil)
+### 2. 🤖 Event Operator (Conversational Planner)
+- Describe an event in English, Hindi, or Tamil via text or speech
+- Extracts structured event briefs, assigns specialized AI agents, and launches live operations with a direct shortcut to **Live Event Command**
 
-### 3. 🧑‍💻 Personal AI Concierge for Attendees
-- Per-attendee intelligent chatbot powered by event knowledge (venue, schedule, Wi-Fi, rules, food)
-- **Bharat Mitra AI** — welcomes attendees by name in their preferred language
-- Voice answers (Sarvam TTS) with "Play Voice" button on each message
-- Quick-inquiry chips: Wi-Fi Credentials, Code Freeze & Schedule, Mentor Request, Hackathon Rules, Venue Map
-- **Attendee Directory & Roster** — full table of all 8+ registered attendees with check-in status, badge codes, roles, and tracks
-- Add new attendees on the fly with the inline roster form
-- One-click "Call Attendee" via Bolna outbound telephony
+### 3. 🛰️ Live Operations, Incidents, Volunteers & Vendors
+- **Full Incident Lifecycle**: `REPORTED → TRIAGED → ASSIGNED → IN_PROGRESS → RESOLVED → VERIFIED` with severity, hall/session linkage, evidence, comments, resolution notes, and audit history
+- **Voice-Based Incident Reporting & Intelligence Proposals**: Record audio via microphone (`POST /api/sarvam/stt`) or enter natural-language updates (`POST /api/intelligence/command`) to stage human-approved operational proposals
+- **Task & Volunteer Board**: Role/team/hall/priority/status filters, task dependencies (`dependsOn`), volunteer availability tracking, and completion verification
+- **Vendor Directory**: Track service category, delivery status, outstanding requirements, linked incidents, and operational notes
+- **Human-in-the-Loop Approvals**: Server-enforced duplicate execution guard (`409`) and dependency prerequisite guard (`422`) via `POST /api/tasks/approve`
 
-### 4. 📊 Central Operations Dashboard
-- KPI cards: Active Events, Podcast Shows, Deployed Agents, Outbound Calls, Pending Approvals
-- Projects overview with live progress bars, speaker/guest counters, and voice campaign launchers
-- Real-time activity feed with agent action telemetry
+### 4. ⚡ Voice Command & Shared Event Intelligence Engine
+- **Sarvam STT** (`POST /api/sarvam/stt`) with `saaras:v3` / `saarika:v2.5` across `en-IN`, `hi-IN`, `ta-IN`, `te-IN`, `kn-IN`, `bn-IN`, `mr-IN`, plus Web Speech fallback
+- **Zod-Validated Intelligence** (`POST /api/intelligence/command`):
+  - Entity resolution with explicit ambiguity detection (prompts the operator to pick matching entities instead of guessing)
+  - Deterministic conflict detection (`src/lib/conflict-engine.ts`) for speaker overlaps, hall overlaps, duration overruns, missing speakers/volunteers, vendor issues, and blocked dependencies
+  - Automated schedule shift proposals and drafted multilingual Stage Host announcements behind an explicit approval gate
 
-### 5. 🤖 Agent Studio (11 Specialized Roles)
+### 5. 🎭 AI Stage Host — Live PA & Announcements
+- Multilingual announcement script generation (`POST /api/intelligence/announcement`)
+- **Sarvam AI Bulbul TTS** (`POST /api/sarvam/tts`) with Web Speech fallback, In-Ear Monitor (IEM) rehearsal, microphone VU meter, and WAV export / PA cue copy for external PA systems
+- Shared announcement workflow (`draft → approved → played`) synced with the event database
 
-#### 🎪 Event Agents:
-1. **Nova Thorne** — Stage Hosting & Voice MC (PA announcements, teleprompter)
-2. **Aria Vance** — Speaker Coordination (outreach calls, riders, green room)
-3. **Atlas Reid** — Attendee Support & Concierge (24/7 venue hotline)
-4. **Vance Sterling** — Registrations & Capacity (ticket quotas, waitlists)
-5. **Chronos Webb** — Scheduling & Agenda Director (run-of-show timing)
-6. **Echo Rivera** — Post-Event Feedback & NPS (voice survey calls)
+### 6. 🧑‍💻 Grounded Audience Assistant & Live Q&A
+- **Grounded Q&A** (`POST /api/intelligence/assistant`): Answers attendee questions strictly from the active event database and approved/played announcements; refuses to fabricate missing info and never exposes private incident/vendor/volunteer notes
+- **Live Q&A Moderation** (`POST /api/intelligence/qa`): Categorizes audience questions, detects semantic duplicates, and supports moderator approval, rejection, pinning, and answered state
+- **Attendee Directory & Roster**: Search, filter by role, toggle check-in status, register attendees, and play Sarvam TTS briefings
 
-#### 🎙️ Podcast Agents:
-7. **Talia Brooks** — Guest Coordination (talent invitations, studio booking)
-8. **Kaelen Voss** — Research & Briefing (dossiers, contrarian questions)
-9. **Orion Black** — Voice Interview Co-Host (in-ear whisper, fact-check)
-10. **Lyra Mercer** — Episode Audio Producer (mastering, show notes)
-11. **Zephyr Cole** — Content Distribution (viral clips, social threads)
+### 7. 🤖 Agent Studio & Project Management
+- Configure 11 specialized event & podcast agents with Sarvam AI / Browser Web Speech voice profiles, autonomy modes, tool approval gates, and RAG knowledge docs
+- Manage speaker status (`confirmed | pending | delayed | unavailable | declined`), session status & hall assignments, live project conflicts, and the **Speaker & Attendee Briefing Dispatcher**
 
-### 6. ⚡ Voice Command Center
-- Natural language orchestration: speak or type complex multi-step goals
-- Real-time canvas sine-wave audio visualizer
-- Structured workflow generator: decomposes goals into sequential/parallel agent tasks
-
-### 7. 🛰️ Live Operations & Human-in-the-Loop
-- 5-column Kanban: Queued → In Progress → **Awaiting Human Approval** → Completed → Failed
-- Approval modal: review, edit Bolna script and phone number before authorizing a call
-- Execution telemetry: full transcript, call duration, sentiment analysis
-
-### 8. 📞 Bolna Voice AI Telephony
-- Direct Bolna API (`POST /api/bolna/call`) with E.164 phone validation
-- Full-duplex sandbox simulation when no API key is set
-- Batch voice campaign launcher for all unconfirmed speakers/guests
-
-### 9. 🗄️ Supabase Backend
-- PostgreSQL schema with RLS policies for `projects`, `agents`, `tasks`, `activity_logs`
-- One-click SQL schema export from the Integrations modal
+### 8. 🗄️ Supabase Postgres Persistence
+- Relational schema in `supabase/migrations/001_echoframe_schema.sql` and `supabase/migrations/002_event_os_schema.sql` covering `projects`, `agents`, `tasks`, `halls`, `sessions`, `volunteers`, `vendors`, `incidents`, `announcements`, `qa_questions`, `proposals`, `schedule_changes`, and `activity_logs` with Row Level Security (RLS)
+- Export SQL schema directly from **Integrations Settings** (`⚙️`)
 
 ---
 
@@ -89,15 +66,14 @@ Instead of relying on a single generic chatbot, **EchoFrame** deploys a coordina
 | Layer | Technology |
 |-------|-----------|
 | Framework | Next.js (App Router) |
-| Language | TypeScript |
-| Styling | CSS variables, dark mode, glassmorphism |
+| Language | TypeScript + Zod |
+| Styling | CSS Variables, Tailwind CSS, Dark Mode |
 | Icons | Lucide React |
-| Voice TTS | Sarvam AI Bulbul v4 Flash (hi-IN, en-IN, ta-IN) |
-| Voice Telephony | Bolna Cloud API |
-| Browser Voice | Web Speech API (Recognition + Synthesis) |
-| Audio I/O | Web Audio API (VU meter, device enumeration, IEM) |
-| Audio Visualizer | Canvas Web Audio Analyser |
-| Database | Supabase PostgreSQL + localStorage fallback |
+| Voice TTS | Sarvam AI Bulbul (`bulbul:v4-flash`) + Web Speech Fallback |
+| Voice STT | Sarvam AI Saarika / Saaras (`saarika:v2.5` / `saaras:v3`) + Web Speech Fallback |
+| Event Intelligence LLM | Sarvam 105B (`sarvam-105b`) + Deterministic Fallback |
+| Audio I/O | Web Audio API (VU meter, IEM rehearsal, MediaRecorder) |
+| Database | Supabase PostgreSQL (RLS) + localStorage offline hydration |
 
 ---
 
@@ -113,81 +89,29 @@ npm install
 ### 2. Configure Environment Variables
 Create a `.env.local` file:
 ```env
-# Sarvam AI (multilingual TTS — Hindi, English, Tamil)
+# Sarvam AI (TTS, STT, and 105B Event Intelligence)
 SARVAM_API_KEY=sk_your_key_here
 
-# Bolna Voice AI (outbound telephony)
-BOLNA_API_KEY=bn-your_key_here
-BOLNA_BASE_URL=https://api.bolna.ai
-BOLNA_DEFAULT_AGENT_ID=your_agent_id_here
-
-# Set to false for live calls
-ECHOFRAME_SANDBOX_MODE=true
+# Optional Supabase Cloud Persistence
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key_here
 ```
 
-> **No API keys?** The app runs fully in **sandbox/demo mode** — Bolna calls are simulated with realistic transcripts, and browser Web Speech replaces Sarvam TTS.
+> **No API keys?** EchoFrame runs out of the box with deterministic intelligence fallbacks, Browser Web Speech TTS/STT fallbacks, and localStorage persistence.
 
-### 3. Run Locally
+### 3. Run Locally & Verify
 ```bash
 npm run dev
 ```
-Open [http://localhost:3000](http://localhost:3000)
+Open [http://localhost:3000](http://localhost:3000).
 
-### 4. Deploy to Vercel
+To run the reliability audit against a running local server:
 ```bash
-vercel --prod
+node scripts/reliability_audit.js
 ```
-Add all env vars to your Vercel project's environment settings.
-
----
-
-## ⚙️ Integrations Configuration
-
-Click the **⚙️ gear icon** → Integrations in the header to configure:
-- **Bolna API Key**: `bn_live_...` (or leave empty for Sandbox simulation)
-- **Supabase URL & Anon Key**: for cloud persistence
-- Click **Export SQL Schema** to get the DDL for your Supabase project
-
----
-
-## 🎯 Demo: Think for Bharat 1.0
-
-The live demo is pre-loaded with **Think for Bharat 1.0** — India's premier AI hackathon:
-
-| Detail | Value |
-|--------|-------|
-| Venue | Bharat Mandapam, Pragati Maidan, New Delhi |
-| Dates | March 15–16, 2026 |
-| Attendees | 2,480 registered |
-| Wi-Fi | ThinkForBharat_5G / Bharat@2026 |
-| Prize Pool | ₹25 Lakh |
-| Tracks | Indic Voice AI, Agritech, Healthcare AI, Fintech DPI |
-
-Try these demo flows:
-1. **Stage Host** → click a preset (e.g. "Grand Inauguration") → "Rehearse in Earphone (IEM)" → "Approve Script" → "Broadcast to Stage PA"
-2. **Personal AI** → select an attendee → ask "What is the Wi-Fi password?" or "When is code freeze?" in Hindi
-3. **Operator** → type "Call unconfirmed speakers for keynote" → approve the task in Operations
-
----
-
-## ⚠️ Honest Feature Status
-
-| Feature | Status |
-|---------|--------|
-| Stage PA Announcements (Sarvam TTS) | ✅ Live |
-| In-Ear Monitor (IEM) Rehearsal | ✅ Live |
-| Mic I/O & VU Meter | ✅ Live |
-| Attendee Personal AI Chat | ✅ Live (client-side RAG) |
-| Bolna Outbound Calls | ✅ Live (sandbox by default) |
-| Event Operator / AI Planner | ✅ Live |
-| Supabase Persistence | ⚠️ Schema ready; requires env vars |
-| Bolna Webhook Receiver | ⚠️ Planned (Brick 7) |
-| Auth / RBAC | ⚠️ Planned (Brick 2) |
-
-Items marked ⚠️ fall back gracefully to localStorage or sandbox simulation.
 
 ---
 
 ## 📄 License
 
-MIT License. Built for multi-agent voice AI operations at events and podcasts.
+MIT License. Built for multi-agent AI event operations.

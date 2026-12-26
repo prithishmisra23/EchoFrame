@@ -1,5 +1,14 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { Project, Agent, Task, ActivityLogItem, BolnaExecutionResult } from '@/lib/types';
+import {
+  Project,
+  Task,
+  ActivityLogItem,
+  ExecutionResult,
+  Incident,
+  Announcement,
+  QaQuestion,
+  OperationalProposal,
+} from '@/lib/types';
 
 export interface DbStatus {
   configured: boolean;
@@ -62,9 +71,14 @@ export async function persistProjectToDb(project: Project): Promise<{ savedToClo
       status: project.status,
       assigned_agent_ids: project.assignedAgentIds,
       metrics: project.metrics,
+      halls: project.halls || [],
       speakers: project.speakers || [],
+      volunteers: project.volunteers || [],
+      vendors: project.vendors || [],
       guests: project.guests || [],
       agenda: project.agenda || [],
+      venue_details: project.venueDetails || {},
+      faqs: project.faqs || [],
       tags: project.tags,
       updated_at: new Date().toISOString(),
     });
@@ -95,16 +109,29 @@ export async function persistTaskToDb(task: Task): Promise<{ savedToCloud: boole
       description: task.description,
       assigned_agent_id: task.assignedAgentId,
       status: task.status,
-      lifecycle_state: task.lifecycleState || (task.status === 'awaiting_approval' ? 'awaiting_approval' : task.status === 'completed' ? 'succeeded' : 'planned'),
+      lifecycle_state:
+        task.lifecycleState ||
+        (task.status === 'awaiting_approval'
+          ? 'awaiting_approval'
+          : task.status === 'completed'
+          ? 'succeeded'
+          : 'planned'),
       depends_on: task.dependsOn || [],
       priority: task.priority,
+      due_date: task.dueDate || null,
+      assigned_person_id: task.assignedPersonId || null,
+      assigned_person_name: task.assignedPersonName || null,
+      assigned_team: task.assignedTeam || null,
+      hall: task.hall || null,
+      completion_verified: Boolean(task.completionVerified),
+      verified_by: task.verifiedBy || null,
       requires_approval: task.requiresApproval,
       approval_status: task.approvalStatus,
       rejection_reason: task.rejectionReason,
       action_payload: task.actionPayload,
       execution_log: task.executionLog,
-      bolna_execution_id: task.bolnaExecutionId,
-      provider: task.provider || 'bolna',
+      execution_id: task.executionId || null,
+      provider: task.provider || 'sarvam',
       result: task.result,
       error: task.error,
       completed_at: task.completedAt ? new Date().toISOString() : null,
@@ -123,7 +150,7 @@ export async function persistTaskToDb(task: Task): Promise<{ savedToCloud: boole
 
 export async function persistExecutionToDb(
   taskId: string,
-  execution: BolnaExecutionResult
+  execution: ExecutionResult
 ): Promise<{ savedToCloud: boolean }> {
   const { client, status } = getSupabaseServerClient();
   if (!client || !status.configured) {
@@ -135,7 +162,7 @@ export async function persistExecutionToDb(
       id: execution.execution_id,
       task_id: taskId,
       agent_id: execution.agent_id,
-      provider: execution.provider || (execution.is_sandbox ? 'bolna_sandbox' : 'bolna_cloud'),
+      provider: execution.provider || (execution.is_sandbox ? 'sarvam_sandbox' : 'sarvam_cloud'),
       is_sandbox: Boolean(execution.is_sandbox),
       status: execution.status,
       duration_seconds: execution.call_duration_seconds,
@@ -152,6 +179,165 @@ export async function persistExecutionToDb(
     return { savedToCloud: true };
   } catch (err) {
     console.warn('Supabase execution persist exception:', err);
+    return { savedToCloud: false };
+  }
+}
+
+export async function persistIncidentToDb(incident: Incident): Promise<{ savedToCloud: boolean }> {
+  const { client, status } = getSupabaseServerClient();
+  if (!client || !status.configured) {
+    return { savedToCloud: false };
+  }
+
+  try {
+    const { error } = await client.from('incidents').upsert({
+      id: incident.id,
+      project_id: incident.projectId,
+      project_title: incident.projectTitle || null,
+      title: incident.title,
+      description: incident.description,
+      category: incident.category,
+      severity: incident.severity,
+      location: incident.location,
+      hall_id: incident.hallId || null,
+      related_session_id: incident.relatedSessionId || null,
+      related_session_title: incident.relatedSessionTitle || null,
+      responsible_person_id: incident.responsiblePersonId || null,
+      responsible_person_name: incident.responsiblePersonName || null,
+      deadline: incident.deadline || null,
+      status: incident.status,
+      evidence: incident.evidence,
+      resolution_notes: incident.resolutionNotes || null,
+      source_transcript: incident.sourceTranscript || null,
+      history: incident.history,
+    });
+    if (error) return { savedToCloud: false };
+    return { savedToCloud: true };
+  } catch {
+    return { savedToCloud: false };
+  }
+}
+
+export async function persistAnnouncementToDb(
+  announcement: Announcement
+): Promise<{ savedToCloud: boolean }> {
+  const { client, status } = getSupabaseServerClient();
+  if (!client || !status.configured) {
+    return { savedToCloud: false };
+  }
+
+  try {
+    const { error } = await client.from('announcements').upsert({
+      id: announcement.id,
+      project_id: announcement.projectId,
+      hall_id: announcement.hallId || null,
+      hall_name: announcement.hallName || null,
+      session_id: announcement.sessionId || null,
+      session_title: announcement.sessionTitle || null,
+      type: announcement.type,
+      language: announcement.language,
+      voice_id: announcement.voiceId,
+      script: announcement.script,
+      status: announcement.status,
+      approved_at: announcement.approvedAt || null,
+      played_at: announcement.playedAt || null,
+      source_proposal_id: announcement.sourceProposalId || null,
+    });
+    if (error) return { savedToCloud: false };
+    return { savedToCloud: true };
+  } catch {
+    return { savedToCloud: false };
+  }
+}
+
+export async function persistQaQuestionToDb(
+  question: QaQuestion
+): Promise<{ savedToCloud: boolean }> {
+  const { client, status } = getSupabaseServerClient();
+  if (!client || !status.configured) {
+    return { savedToCloud: false };
+  }
+
+  try {
+    const { error } = await client.from('qa_questions').upsert({
+      id: question.id,
+      project_id: question.projectId,
+      session_id: question.sessionId || null,
+      session_title: question.sessionTitle || null,
+      attendee_name: question.attendeeName,
+      question_text: question.questionText,
+      category: question.category,
+      duplicate_group_id: question.duplicateGroupId || null,
+      similar_count: question.similarCount,
+      status: question.status,
+      priority: question.priority,
+      moderator_note: question.moderatorNote || null,
+    });
+    if (error) return { savedToCloud: false };
+    return { savedToCloud: true };
+  } catch {
+    return { savedToCloud: false };
+  }
+}
+
+export async function persistProposalToDb(
+  proposal: OperationalProposal
+): Promise<{ savedToCloud: boolean }> {
+  const { client, status } = getSupabaseServerClient();
+  if (!client || !status.configured) {
+    return { savedToCloud: false };
+  }
+
+  try {
+    const { error } = await client.from('proposals').upsert({
+      id: proposal.id,
+      project_id: proposal.projectId,
+      source_instruction: proposal.sourceInstruction,
+      source_transcript: proposal.sourceTranscript || null,
+      extracted_intent: proposal.extractedIntent,
+      entity_resolution: proposal.entityResolution,
+      detected_conflicts: proposal.detectedConflicts,
+      proposed_schedule_updates: proposal.proposedScheduleUpdates || [],
+      proposed_speaker_update: proposal.proposedSpeakerUpdate || null,
+      proposed_incident: proposal.proposedIncident || null,
+      proposed_tasks: proposal.proposedTasks || [],
+      proposed_announcement: proposal.proposedAnnouncement || null,
+      requires_approval: proposal.requiresApproval,
+      status: proposal.status,
+      resolved_at: proposal.resolvedAt || null,
+      related_incident_id: proposal.relatedIncidentId || null,
+    });
+    if (error) return { savedToCloud: false };
+    return { savedToCloud: true };
+  } catch {
+    return { savedToCloud: false };
+  }
+}
+
+export async function persistActivityLogToDb(
+  log: ActivityLogItem
+): Promise<{ savedToCloud: boolean }> {
+  const { client, status } = getSupabaseServerClient();
+  if (!client || !status.configured) {
+    return { savedToCloud: false };
+  }
+
+  try {
+    const { error } = await client.from('activity_logs').upsert({
+      id: log.id,
+      agent_id: log.agentId,
+      agent_name: log.agentName,
+      agent_role: log.agentRole,
+      domain: log.domain,
+      project_id: log.projectId || null,
+      project_title: log.projectTitle || null,
+      type: log.type,
+      message: log.message,
+      details: log.details || null,
+    });
+    if (error) return { savedToCloud: false };
+    return { savedToCloud: true };
+  } catch {
     return { savedToCloud: false };
   }
 }

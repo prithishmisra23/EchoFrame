@@ -3,13 +3,14 @@
 import React, { useState } from 'react';
 import { Task } from '@/lib/types';
 import { useEchoFrame } from '@/lib/store';
-import { 
-  X, 
-  ShieldAlert, 
-  PhoneCall, 
-  CheckCircle2, 
-  XCircle, 
-  AlertTriangle
+import {
+  X,
+  ShieldAlert,
+  PhoneCall,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  Link2,
 } from 'lucide-react';
 
 interface ApprovalModalProps {
@@ -18,35 +19,26 @@ interface ApprovalModalProps {
 }
 
 export function ApprovalModal({ task, onClose }: ApprovalModalProps) {
-  const { approveTask, rejectTask, agents, bolnaSettings } = useEchoFrame();
+  const { approveTask, rejectTask, agents, tasks, sarvamSettings } = useEchoFrame();
   const agent = agents.find((a) => a.id === task.assignedAgentId);
 
-  const [messageContent, setMessageContent] = useState(task.actionPayload?.messageContent || '');
+  const [messageContent, setMessageContent] = useState(task.actionPayload?.messageContent || task.description || '');
   const [recipientPhone, setRecipientPhone] = useState(task.actionPayload?.phone || '');
   const [supervisorComments, setSupervisorComments] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showRejectInput, setShowRejectInput] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
 
-  const isVoiceCall = task.actionPayload?.actionType === 'voice_call';
+  const isVoiceAction = task.actionPayload?.actionType === 'voice_call';
+
+  const blockedDependencies = (task.dependsOn || [])
+    .map((depId) => tasks.find((t) => t.id === depId))
+    .filter((dep): dep is Task => Boolean(dep && dep.status !== 'completed' && dep.lifecycleState !== 'succeeded'));
 
   const handleApprove = async () => {
     if (isSubmitting) return;
     const cleanPhone = recipientPhone.trim().replace(/[\s\-\(\)]/g, '');
-    if (isVoiceCall) {
-      if (!cleanPhone) {
-        alert('Recipient phone number is required for outbound calls.');
-        return;
-      }
-      if (!cleanPhone.startsWith('+')) {
-        alert('Phone number must include an international country code (e.g., +91XXXXXXXXXX or +1XXXXXXXXXX).');
-        return;
-      }
-      if (!/^\+[1-9]\d{6,14}$/.test(cleanPhone)) {
-        alert('Invalid phone number format. Please provide a valid E.164 phone number starting with + and country code (e.g. +91XXXXXXXXXX).');
-        return;
-      }
-    }
+
     setIsSubmitting(true);
     try {
       const updatedTask: Task = {
@@ -54,10 +46,13 @@ export function ApprovalModal({ task, onClose }: ApprovalModalProps) {
         actionPayload: task.actionPayload
           ? {
               ...task.actionPayload,
-              phone: cleanPhone,
+              phone: cleanPhone || task.actionPayload.phone,
               messageContent,
             }
-          : undefined,
+          : {
+              actionType: 'database_update',
+              messageContent,
+            },
       };
       await approveTask(task.id, supervisorComments, updatedTask);
       onClose();
@@ -75,16 +70,20 @@ export function ApprovalModal({ task, onClose }: ApprovalModalProps) {
     onClose();
   };
 
+  const isSarvamLive = Boolean(sarvamSettings.apiKey && !sarvamSettings.sandboxMode);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)' }}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ background: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)' }}
+    >
       <div
-        className="relative w-full max-w-xl rounded-xl p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200"
+        className="relative w-full max-w-xl rounded-xl p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto"
         style={{
           background: 'var(--bg-surface-1)',
           border: '1px solid var(--border-strong)',
         }}
       >
-        {/* Close Button */}
         <button
           onClick={onClose}
           className="absolute top-4 right-4 text-zinc-400 hover:text-white transition-colors"
@@ -115,19 +114,33 @@ export function ApprovalModal({ task, onClose }: ApprovalModalProps) {
               <span className="text-caption font-mono uppercase" style={{ color: 'var(--text-tertiary)' }}>
                 Priority: {task.priority}
               </span>
+              {task.hall && (
+                <>
+                  <span className="text-caption text-zinc-500">•</span>
+                  <span className="text-caption" style={{ color: 'var(--accent)' }}>
+                    {task.hall}
+                  </span>
+                </>
+              )}
             </div>
             <h2 className="mt-1 text-subheading" style={{ fontSize: '1.05rem', fontWeight: 600 }}>
               {task.title}
             </h2>
             <p className="text-caption mt-0.5" style={{ color: 'var(--text-tertiary)' }}>
               Project: <span style={{ color: 'var(--text-secondary)' }}>{task.projectTitle}</span>
+              {task.assignedPersonName && (
+                <span>
+                  {' '}
+                  • Owner: <span style={{ color: 'var(--text-secondary)' }}>{task.assignedPersonName}</span>
+                </span>
+              )}
             </p>
           </div>
         </div>
 
-        {/* Agent Info & Provider Rationale */}
+        {/* Agent Info & Execution Mode */}
         <div
-          className="mt-4 rounded-lg p-3 flex items-center justify-between"
+          className="mt-4 rounded-lg p-3 flex items-center justify-between gap-2"
           style={{
             background: 'var(--bg-surface-2)',
             border: '1px solid var(--border-subtle)',
@@ -136,57 +149,77 @@ export function ApprovalModal({ task, onClose }: ApprovalModalProps) {
           <div className="flex items-center gap-2.5">
             <span className="text-xl">{agent?.avatar || '🤖'}</span>
             <div>
-              <div className="text-xs font-medium text-white">{agent?.name}</div>
-              <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>{agent?.title}</div>
+              <div className="text-xs font-medium text-white">{agent?.name || 'Operations Agent'}</div>
+              <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+                {agent?.title || 'Event Operations'}
+              </div>
             </div>
           </div>
           <span
             className="text-[11px] font-mono px-2 py-0.5 rounded border"
             style={{
-              background: bolnaSettings.apiKey && !bolnaSettings.sandboxMode
-                ? 'var(--accent-subtle)'
-                : 'rgba(245, 158, 11, 0.1)',
-              borderColor: bolnaSettings.apiKey && !bolnaSettings.sandboxMode
-                ? 'var(--accent-border)'
-                : 'rgba(245, 158, 11, 0.3)',
-              color: bolnaSettings.apiKey && !bolnaSettings.sandboxMode
-                ? 'var(--accent)'
-                : 'var(--status-warning)',
+              background: isSarvamLive ? 'var(--accent-subtle)' : 'rgba(59, 130, 246, 0.1)',
+              borderColor: isSarvamLive ? 'var(--accent-border)' : 'rgba(59, 130, 246, 0.3)',
+              color: isSarvamLive ? 'var(--accent)' : '#93c5fd',
             }}
           >
-            {bolnaSettings.apiKey && !bolnaSettings.sandboxMode ? 'Bolna Cloud Live' : 'Labelled Sandbox Mode'}
+            {isSarvamLive ? 'Sarvam AI Cloud' : 'EchoFrame Operational Gate'}
           </span>
         </div>
 
+        {/* Blocked Dependencies Warning */}
+        {blockedDependencies.length > 0 && (
+          <div
+            className="mt-3 rounded-lg p-3 flex items-start gap-2 text-xs"
+            style={{
+              background: 'rgba(239, 68, 68, 0.08)',
+              border: '1px solid rgba(239, 68, 68, 0.3)',
+              color: '#fca5a5',
+            }}
+          >
+            <Link2 className="h-4 w-4 shrink-0 mt-0.5 text-red-400" />
+            <div>
+              <span className="font-semibold text-white">Prerequisite Tasks Incomplete:</span> Complete{' '}
+              {blockedDependencies.map((d) => `"${d.title}"`).join(', ')} before executing this action.
+            </div>
+          </div>
+        )}
+
         {/* Action Payload Details */}
         <div className="mt-4 space-y-3">
-          {task.actionPayload && (
-            <div
-              className="rounded-lg p-3.5 space-y-2.5"
-              style={{
-                background: 'var(--bg-surface-0)',
-                border: '1px solid var(--border-subtle)',
-              }}
-            >
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-[10px] font-medium uppercase tracking-wider" style={{ color: 'var(--text-tertiary)' }}>
-                  Action Target
-                </span>
-                <span className="font-mono text-[11px]" style={{ color: 'var(--accent)' }}>
-                  {task.actionPayload.recipient || 'Audience'}
-                </span>
-              </div>
+          <div
+            className="rounded-lg p-3.5 space-y-2.5"
+            style={{
+              background: 'var(--bg-surface-0)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <div className="flex items-center justify-between text-xs">
+              <span
+                className="text-[10px] font-medium uppercase tracking-wider"
+                style={{ color: 'var(--text-tertiary)' }}
+              >
+                Action Target ({task.actionPayload?.actionType?.replace('_', ' ') || 'operational update'})
+              </span>
+              <span className="font-mono text-[11px]" style={{ color: 'var(--accent)' }}>
+                {task.actionPayload?.recipient || task.assignedPersonName || 'Operations Team'}
+              </span>
+            </div>
 
-              {isVoiceCall && (
+            {isVoiceAction && (
+              <>
                 <div
                   className="space-y-1 pt-1.5"
                   style={{ borderTop: '1px solid var(--border-subtle)' }}
                 >
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-[10px] font-medium uppercase tracking-wider" style={{ color: 'var(--text-tertiary)' }}>
-                      Recipient Phone (E.164 with Country Code)
+                    <span
+                      className="text-[10px] font-medium uppercase tracking-wider"
+                      style={{ color: 'var(--text-tertiary)' }}
+                    >
+                      Contact Number (Optional Reference)
                     </span>
-                    <span className="text-[10px] text-zinc-500 font-mono">e.g. +91XXXXXXXXXX / +1XXXXXXXXXX</span>
+                    <span className="text-[10px] text-zinc-500 font-mono">+91XXXXXXXXXX</span>
                   </div>
                   <div className="relative mt-1">
                     <PhoneCall className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-emerald-400" />
@@ -194,18 +227,13 @@ export function ApprovalModal({ task, onClose }: ApprovalModalProps) {
                       type="tel"
                       value={recipientPhone}
                       onChange={(e) => setRecipientPhone(e.target.value)}
-                      placeholder="+919876543210"
+                      placeholder="+91 98100 44211"
                       className="input-field w-full pl-8 font-mono text-xs"
                       style={{ borderRadius: 'var(--radius-md)' }}
                     />
-                    <p className="text-[10px] mt-1 text-zinc-400">
-                      ℹ️ <em>Bolna Trial Restriction:</em> Calls can only be dialed to phone numbers verified in your Bolna dashboard (<a href="https://platform.bolna.ai/" target="_blank" rel="noreferrer" className="text-amber-400 underline hover:text-amber-300">platform.bolna.ai</a>) or the number verified during sign-up.
-                    </p>
                   </div>
                 </div>
-              )}
 
-              {isVoiceCall && (
                 <div
                   className="p-2.5 rounded-lg flex items-start gap-2 text-xs"
                   style={{
@@ -216,34 +244,31 @@ export function ApprovalModal({ task, onClose }: ApprovalModalProps) {
                 >
                   <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
                   <div>
-                    <span className="font-semibold text-white">Outbound Voice Call Authorization:</span> Requires explicit human approval. Call dispatches via agent <strong>{agent?.name || 'Aria Vance'} (yellow-thomas-5037)</strong> to <strong>{recipientPhone || 'the phone number'}</strong>.
+                    <span className="font-semibold text-white">Voice Briefing Authorization:</span> Requires explicit supervisor sign-off. Stages Sarvam TTS voice briefing via agent{' '}
+                    <strong>{agent?.name || 'Aria Vance'}</strong>.
                   </div>
                 </div>
-              )}
+              </>
+            )}
 
-              {/* Editable Message or Speech Script */}
-              <div
-                className="pt-2"
-                style={{ borderTop: '1px solid var(--border-subtle)' }}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                    {isVoiceCall ? 'Bolna Spoken Call Script:' : 'Action Message Content:'}
-                  </span>
-                  <span className="text-[10px] text-zinc-500 font-mono">Supervisor Editable</span>
-                </div>
-                <textarea
-                  value={messageContent}
-                  onChange={(e) => setMessageContent(e.target.value)}
-                  rows={4}
-                  className="input-field w-full font-mono text-xs leading-relaxed"
-                  style={{ borderRadius: 'var(--radius-md)' }}
-                />
+            {/* Editable Message or Operational Script */}
+            <div className="pt-2" style={{ borderTop: '1px solid var(--border-subtle)' }}>
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  {isVoiceAction ? 'Sarvam Voice Briefing Script:' : 'Operational Action Content:'}
+                </span>
+                <span className="text-[10px] text-zinc-500 font-mono">Supervisor Editable</span>
               </div>
+              <textarea
+                value={messageContent}
+                onChange={(e) => setMessageContent(e.target.value)}
+                rows={4}
+                className="input-field w-full font-mono text-xs leading-relaxed"
+                style={{ borderRadius: 'var(--radius-md)' }}
+              />
             </div>
-          )}
+          </div>
 
-          {/* Supervisor Comments Input */}
           {!showRejectInput && (
             <div>
               <label className="text-xs font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
@@ -253,14 +278,13 @@ export function ApprovalModal({ task, onClose }: ApprovalModalProps) {
                 type="text"
                 value={supervisorComments}
                 onChange={(e) => setSupervisorComments(e.target.value)}
-                placeholder="e.g. Authorized to dial; verified speaker time slot..."
+                placeholder="e.g. Verified hall availability and speaker slot..."
                 className="input-field w-full text-xs"
                 style={{ borderRadius: 'var(--radius-md)' }}
               />
             </div>
           )}
 
-          {/* Reject Input */}
           {showRejectInput && (
             <div
               className="rounded-lg p-3 space-y-2"
@@ -270,13 +294,13 @@ export function ApprovalModal({ task, onClose }: ApprovalModalProps) {
               }}
             >
               <label className="text-xs font-medium text-red-300 block">
-                Reason for Rejection (Instructs Agent for Correction):
+                Reason for Rejection (Logs to Audit Trail & Agent Feedback):
               </label>
               <input
                 type="text"
                 value={rejectReason}
                 onChange={(e) => setRejectReason(e.target.value)}
-                placeholder="e.g. Speaker time postponed to Day 2; reschedule outreach..."
+                placeholder="e.g. Speaker slot moved to Day 2; revise schedule update..."
                 className="input-field w-full text-xs"
                 style={{ borderRadius: 'var(--radius-md)' }}
               />
@@ -292,8 +316,7 @@ export function ApprovalModal({ task, onClose }: ApprovalModalProps) {
                 <button
                   type="button"
                   onClick={handleReject}
-                  className="btn-danger"
-                  style={{ padding: '4px 12px', fontSize: '11px' }}
+                  className="px-3 py-1 rounded-md text-[11px] font-semibold bg-red-600 hover:bg-red-500 text-white transition-colors"
                 >
                   Confirm Rejection
                 </button>
@@ -320,16 +343,16 @@ export function ApprovalModal({ task, onClose }: ApprovalModalProps) {
 
             <button
               onClick={handleApprove}
-              disabled={isSubmitting}
+              disabled={isSubmitting || blockedDependencies.length > 0}
               className="btn-primary flex items-center gap-2"
               style={{ padding: '8px 18px', fontSize: '12px' }}
             >
-              <CheckCircle2 className="h-4 w-4 fill-current" />
+              <CheckCircle2 className="h-4 w-4" />
               <span>
                 {isSubmitting
                   ? 'Authorizing…'
-                  : isVoiceCall
-                  ? 'Approve & Trigger Voice Call'
+                  : isVoiceAction
+                  ? 'Approve & Stage Voice Briefing'
                   : 'Approve & Execute Action'}
               </span>
             </button>

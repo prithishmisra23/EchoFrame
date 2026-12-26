@@ -3,12 +3,12 @@
 import React, { useState } from 'react';
 import { ProjectType } from '@/lib/types';
 import { useEchoFrame } from '@/lib/store';
-import { 
-  X, 
-  Calendar, 
-  Headphones, 
-  Plus, 
-  Sparkles 
+import {
+  X,
+  Calendar,
+  Headphones,
+  Plus,
+  Sparkles,
 } from 'lucide-react';
 
 interface CreateProjectModalProps {
@@ -22,21 +22,19 @@ export function CreateProjectModal({ onClose }: CreateProjectModalProps) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [date, setDate] = useState('Nov 20 - 22, 2026');
-  const [locationOrPlatform, setLocationOrPlatform] = useState(
-    type === 'event' ? 'San Francisco Convention Center' : 'Spotify, YouTube, Apple Podcasts'
-  );
-  const [tagInput, setTagInput] = useState('Voice AI, Agents');
+  const [locationOrPlatform, setLocationOrPlatform] = useState('Bharat Mandapam, New Delhi');
+  const [tagInput, setTagInput] = useState('Sarvam AI, Event OS, Multilingual');
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
 
-    // Auto-assign agents based on domain
     const assignedAgentIds = agents
       .filter((a) => a.domain === type || a.domain === 'shared')
       .map((a) => a.id);
 
     const tags = tagInput.split(',').map((t) => t.trim()).filter(Boolean);
+    const defaultHallId = `hall-${Date.now().toString(36)}`;
 
     createProject({
       type,
@@ -46,44 +44,68 @@ export function CreateProjectModal({ onClose }: CreateProjectModalProps) {
       locationOrPlatform,
       assignedAgentIds,
       tags: tags.length > 0 ? tags : [type.toUpperCase()],
-      speakers: type === 'event' ? [
-        {
-          id: `spk-${Date.now()}-1`,
-          name: 'Sarah Connor',
-          title: 'Director of AI Architecture',
-          company: 'Cyberdyne Research',
-          email: 's.connor@cyberdyne.org',
-          phone: '+1 (415) 555-0144',
-          sessionTitle: 'Real-time Autonomous Defense against Malicious Telephony',
-          timeSlot: 'Day 1 • 10:00 AM',
-          stage: 'Main Auditorium',
-          status: 'pending_call',
-        }
-      ] : undefined,
-      guests: type === 'podcast' ? [
-        {
-          id: `gst-${Date.now()}-1`,
-          name: 'Alex Rivera',
-          role: 'Lead Voice Researcher at SynthAudio',
-          topic: 'Low-latency Conversational Stacks with WebRTC and Bolna',
-          episodeNumber: 1,
-          email: 'alex@synthaudio.ai',
-          phone: '+1 (415) 555-0811',
-          status: 'booked',
-          recordingDate: 'Next Tuesday at 10:00 AM EST'
-        }
-      ] : undefined,
-      agenda: type === 'event' ? [
-        {
-          id: `ag-${Date.now()}-1`,
-          time: '09:00 AM',
-          title: 'Opening Remarks & Host Kickoff',
-          speaker: 'Nova Thorne (Voice MC)',
-          stage: 'Main Auditorium',
-          status: 'upcoming',
-          durationMinutes: 30
-        }
-      ] : undefined,
+      halls:
+        type === 'event'
+          ? [
+              {
+                id: defaultHallId,
+                name: 'Main Auditorium',
+                capacity: 1000,
+                zone: 'Central Wing',
+                avEquipment: ['4K LED Wall', 'Wireless Lavalier Mics', 'PA System'],
+                status: 'operational',
+              },
+            ]
+          : undefined,
+      speakers:
+        type === 'event'
+          ? [
+              {
+                id: `spk-${Date.now()}-1`,
+                name: 'Dr. Meera Krishnan',
+                title: 'Director of Indic AI Architecture',
+                company: 'Bharat Speech Labs',
+                email: 'meera@bharatspeech.org',
+                phone: '+91 98100 11223',
+                sessionTitle: 'Real-time Multilingual Voice Orchestration at Scale',
+                timeSlot: 'Day 1 • 10:00 AM',
+                stage: 'Main Auditorium',
+                status: 'pending',
+              },
+            ]
+          : undefined,
+      guests:
+        type === 'podcast'
+          ? [
+              {
+                id: `gst-${Date.now()}-1`,
+                name: 'Alex Rivera',
+                role: 'Lead Voice Researcher at SynthAudio',
+                topic: 'Low-latency Multilingual Voice Stacks with Sarvam AI',
+                episodeNumber: 1,
+                email: 'alex@synthaudio.ai',
+                phone: '+91 98100 44556',
+                status: 'booked',
+                recordingDate: 'Next Tuesday at 10:00 AM IST',
+              },
+            ]
+          : undefined,
+      agenda:
+        type === 'event'
+          ? [
+              {
+                id: `ag-${Date.now()}-1`,
+                time: '09:00 AM',
+                endTime: '09:30 AM',
+                title: 'Opening Remarks & Host Kickoff',
+                speaker: 'Nova Thorne (AI Stage Host)',
+                stage: 'Main Auditorium',
+                hallId: defaultHallId,
+                status: 'upcoming',
+                durationMinutes: 30,
+              },
+            ]
+          : undefined,
     });
 
     onClose();
@@ -118,7 +140,7 @@ export function CreateProjectModal({ onClose }: CreateProjectModalProps) {
           </h2>
         </div>
         <p className="text-body mb-4">
-          Provision an operational pipeline with a coordinated team of specialized AI agents.
+          Provision an operational pipeline with halls, agenda items, and a coordinated team of specialized AI agents.
         </p>
 
         <form onSubmit={handleCreate} className="space-y-4">
@@ -127,7 +149,7 @@ export function CreateProjectModal({ onClose }: CreateProjectModalProps) {
             <div
               onClick={() => {
                 setType('event');
-                setLocationOrPlatform('San Francisco Convention Center');
+                setLocationOrPlatform('Bharat Mandapam, New Delhi');
               }}
               className="rounded-lg p-3 border cursor-pointer transition-all flex items-center gap-2.5"
               style={{
@@ -179,7 +201,7 @@ export function CreateProjectModal({ onClose }: CreateProjectModalProps) {
           {/* Description */}
           <div>
             <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-              Description & Objectives
+              Description &amp; Objectives
             </label>
             <textarea
               rows={2}
@@ -226,7 +248,7 @@ export function CreateProjectModal({ onClose }: CreateProjectModalProps) {
               type="text"
               value={tagInput}
               onChange={(e) => setTagInput(e.target.value)}
-              placeholder="Voice AI, Telephony, Enterprise..."
+              placeholder="Sarvam AI, Multilingual, Operations..."
               className="input-field w-full text-xs"
             />
           </div>

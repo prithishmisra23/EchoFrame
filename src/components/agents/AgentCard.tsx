@@ -2,16 +2,11 @@
 
 import React from 'react';
 import { Agent } from '@/lib/types';
-import { 
-  Mic, 
-  Settings, 
-  ShieldCheck, 
-  ShieldAlert, 
-  PhoneCall, 
-  CheckCircle2, 
-  Wrench,
-  Sparkles,
-  Cpu
+import {
+  Mic,
+  Settings,
+  ShieldCheck,
+  ShieldAlert,
 } from 'lucide-react';
 
 interface AgentCardProps {
@@ -23,7 +18,7 @@ interface AgentCardProps {
 export function AgentCard({ agent, onEdit, onTestVoice }: AgentCardProps) {
   const isEvent = agent.domain === 'event';
   const isAutonomous = agent.autonomyLevel === 'full_autonomous';
-  const isInCall = agent.status === 'in_call';
+  const isBusy = agent.status === 'in_call' || agent.status === 'processing';
 
   return (
     <div
@@ -45,7 +40,7 @@ export function AgentCard({ agent, onEdit, onTestVoice }: AgentCardProps) {
               }}
             >
               <span>{agent.avatar}</span>
-              {isInCall && (
+              {isBusy && (
                 <span className="absolute -top-1 -right-1 flex h-3 w-3">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
                   <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500" />
@@ -59,7 +54,9 @@ export function AgentCard({ agent, onEdit, onTestVoice }: AgentCardProps) {
                   {agent.name}
                 </h3>
               </div>
-              <p className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>{agent.title}</p>
+              <p className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+                {agent.title}
+              </p>
             </div>
           </div>
 
@@ -84,27 +81,28 @@ export function AgentCard({ agent, onEdit, onTestVoice }: AgentCardProps) {
 
         {/* Voice Persona & Provider pill */}
         <div
-          className="mt-3 flex items-center justify-between rounded px-2.5 py-1.5 text-xs"
+          className="mt-3 flex items-center justify-between gap-2 rounded px-2.5 py-1.5 text-xs"
           style={{
             background: 'var(--bg-surface-0)',
             border: '1px solid var(--border-subtle)',
           }}
         >
-          <div className="flex items-center gap-1.5 text-xs">
-            <Mic className="h-3 w-3" style={{ color: 'var(--accent)' }} />
-            <span className="text-white font-medium truncate max-w-[130px] text-[11px]">
+          <div className="flex items-center gap-1.5 text-xs min-w-0">
+            <Mic className="h-3 w-3 flex-shrink-0" style={{ color: 'var(--accent)' }} />
+            <span className="text-white font-medium truncate text-[11px]">
               {agent.voiceConfig.voiceName}
             </span>
           </div>
           <span
-            className="font-mono text-[9px] uppercase px-1.5 py-0.5 rounded font-medium"
+            className="font-mono text-[9px] uppercase px-1.5 py-0.5 rounded font-medium flex-shrink-0"
             style={{
               background: 'var(--bg-surface-2)',
               border: '1px solid var(--border-subtle)',
-              color: 'var(--text-tertiary)',
+              color: agent.voiceConfig.provider === 'sarvam' ? 'var(--accent)' : 'var(--text-tertiary)',
             }}
           >
-            {agent.voiceConfig.provider}
+            {agent.voiceConfig.provider === 'sarvam' ? 'SARVAM AI' : 'BROWSER'}
+            {agent.voiceConfig.language ? ` • ${agent.voiceConfig.language}` : ''}
           </span>
         </div>
 
@@ -146,7 +144,7 @@ export function AgentCard({ agent, onEdit, onTestVoice }: AgentCardProps) {
           }}
         >
           <div>
-            <div className="text-[9px]" style={{ color: 'var(--text-tertiary)' }}>Voice Calls</div>
+            <div className="text-[9px]" style={{ color: 'var(--text-tertiary)' }}>Briefings</div>
             <div className="font-semibold text-white mt-0.5 text-[11px]">{agent.totalCallsCompleted}</div>
           </div>
           <div>

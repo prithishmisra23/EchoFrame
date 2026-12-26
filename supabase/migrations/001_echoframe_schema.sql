@@ -14,9 +14,14 @@ CREATE TABLE IF NOT EXISTS public.projects (
   status TEXT NOT NULL DEFAULT 'planning',
   assigned_agent_ids TEXT[] DEFAULT '{}',
   metrics JSONB DEFAULT '{}'::jsonb,
+  halls JSONB DEFAULT '[]'::jsonb,
   speakers JSONB DEFAULT '[]'::jsonb,
+  volunteers JSONB DEFAULT '[]'::jsonb,
+  vendors JSONB DEFAULT '[]'::jsonb,
   guests JSONB DEFAULT '[]'::jsonb,
   agenda JSONB DEFAULT '[]'::jsonb,
+  venue_details JSONB DEFAULT '{}'::jsonb,
+  faqs JSONB DEFAULT '[]'::jsonb,
   tags TEXT[] DEFAULT '{}',
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
@@ -36,8 +41,6 @@ CREATE TABLE IF NOT EXISTS public.agents (
   system_prompt TEXT NOT NULL,
   tools JSONB DEFAULT '[]'::jsonb,
   knowledge_docs JSONB DEFAULT '[]'::jsonb,
-  bolna_agent_id TEXT,
-  bolna_synced BOOLEAN DEFAULT false,
   total_calls_completed INT DEFAULT 0,
   total_tasks_resolved INT DEFAULT 0,
   assigned_project_ids TEXT[] DEFAULT '{}',
@@ -56,13 +59,20 @@ CREATE TABLE IF NOT EXISTS public.tasks (
   lifecycle_state TEXT NOT NULL DEFAULT 'planned' CHECK (lifecycle_state IN ('planned', 'awaiting_approval', 'queued', 'executing', 'succeeded', 'failed')),
   depends_on TEXT[] DEFAULT '{}',
   priority TEXT NOT NULL DEFAULT 'medium',
+  due_date TEXT,
+  assigned_person_id TEXT,
+  assigned_person_name TEXT,
+  assigned_team TEXT,
+  hall TEXT,
+  completion_verified BOOLEAN DEFAULT false,
+  verified_by TEXT,
   requires_approval BOOLEAN DEFAULT false,
   approval_status TEXT,
   rejection_reason TEXT,
   action_payload JSONB,
   execution_log JSONB DEFAULT '[]'::jsonb,
-  bolna_execution_id TEXT,
-  provider TEXT DEFAULT 'bolna',
+  execution_id TEXT,
+  provider TEXT DEFAULT 'sarvam',
   result JSONB,
   error TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW(),
@@ -84,7 +94,7 @@ CREATE TABLE IF NOT EXISTS public.activity_logs (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- 5. Execution Records (Bolna Telephony / Sandbox Audits)
+-- 5. Execution Records (Sarvam Voice AI / Sandbox Audits)
 CREATE TABLE IF NOT EXISTS public.executions (
   id TEXT PRIMARY KEY,
   task_id TEXT REFERENCES public.tasks(id) ON DELETE CASCADE,
