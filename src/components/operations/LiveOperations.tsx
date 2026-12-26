@@ -2,30 +2,64 @@
 
 import React, { useState, useMemo } from 'react';
 import { useEchoFrame } from '@/lib/store';
-import { Task, TaskActionPayload, TaskPriority, TaskStatus } from '@/lib/types';
-import { TaskItemCard } from './TaskItemCard';
+import { Task, TaskActionPayload, TaskPriority } from '@/lib/types';
+import {
+  getActiveTasks,
+  getCriticalIncidents,
+  getOpenIncidents,
+  getOverdueTasks,
+  getPendingApprovals,
+  getUnassignedTasks,
+  getVolunteerAvailability,
+  isTaskOverdue,
+} from '@/lib/selectors';
 import { ApprovalModal } from './ApprovalModal';
 import { ExecutionDetailModal } from './ExecutionDetailModal';
 import { IncidentManager } from './IncidentManager';
-import { VolunteerTaskBoard } from './VolunteerTaskBoard';
+import { VolunteerTaskBoard, VolunteersDirectory } from './VolunteerTaskBoard';
 import { VendorManager } from './VendorManager';
 import { OperationalProposalReview } from '../voice-command/WorkflowPlanner';
+import {
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  Dialog,
+  EmptyState,
+  Input,
+  KpiCard,
+  Select,
+  StatusIndicator,
+  TabPanel,
+  Tabs,
+  Textarea,
+  useToast,
+} from '@/components/ui';
 import {
   Activity,
   ShieldAlert,
   Plus,
-  CheckCircle2,
   Clock,
   AlertOctagon,
-  X,
-  Kanban,
   Users,
   AlertTriangle,
   Truck,
   Sparkles,
+  LayoutDashboard,
+  ListChecks,
+  ArrowRight,
+  UserX,
+  Flame,
+  Inbox,
 } from 'lucide-react';
 
-type OperationsSubTab = 'kanban' | 'volunteers' | 'incidents' | 'vendors' | 'proposals';
+type OperationsSubTab =
+  | 'overview'
+  | 'incidents'
+  | 'tasks'
+  | 'volunteers'
+  | 'vendors'
+  | 'proposals';
 
 export function LiveOperations() {
   const {
@@ -46,22 +80,74 @@ export function LiveOperations() {
     setSelectedProjectId,
     setActiveTab,
   } = useEchoFrame();
+  const { toast } = useToast();
 
-  const [subTab, setSubTab] = useState<OperationsSubTab>('kanban');
-  const [filterDomain, setFilterDomain] = useState<'all' | 'event' | 'podcast'>('all');
-  const [filterPriority, setFilterPriority] = useState<string>('all');
+  const [subTab, setSubTab] = useState<OperationsSubTab>('overview');
   const [inspectingTask, setInspectingTask] = useState<Task | null>(null);
   const [isCreatingTask, setIsCreatingTask] = useState(false);
+  const [jumpIncidentId, setJumpIncidentId] = useState<string | null>(null);
 
   const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0];
-  const volunteers = activeProject?.volunteers || [];
-  const halls = activeProject?.halls || [];
+
+  // Selector-driven KPI metrics ONLY
+  const openIncidents = useMemo(
+    () => getOpenIncidents(incidents, selectedProjectId),
+    [incidents, selectedProjectId]
+  );
+  const criticalIncidents = useMemo(
+    () => getCriticalIncidents(incidents, selectedProjectId),
+    [incidents, selectedProjectId]
+  );
+  const activeTasks = useMemo(
+    () => getActiveTasks(tasks, selectedProjectId),
+    [tasks, selectedProjectId]
+  );
+  const overdueTasks = useMemo(
+    () => getOverdueTasks(tasks, selectedProjectId),
+    [tasks, selectedProjectId]
+  );
+  const unassignedTasks = useMemo(
+    () => getUnassignedTasks(tasks, selectedProjectId),
+    [tasks, selectedProjectId]
+  );
+  const pendingApprovals = useMemo(
+    () => getPendingApprovals(tasks, proposals, selectedProjectId),
+    [tasks, proposals, selectedProjectId]
+  );
+  const volunteerStats = useMemo(
+    () => getVolunteerAvailability(activeProject),
+    [activeProject]
+  );
+
+  const projectProposals = useMemo(
+    () => proposals.filter((p) => !selectedProjectId || p.projectId === selectedProjectId),
+    [proposals, selectedProjectId]
+  );
+
+  const highPriorityIncidents = useMemo(() => {
+    const order = { critical: 0, high: 1, medium: 2, low: 3 };
+    return [...openIncidents].sort((a, b) => order[a.severity] - order[b.severity]).slice(0, 5);
+  }, [openIncidents]);
+
+  const urgentTasks = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: Task[] = [];
+    for (const t of [...overdueTasks, ...unassignedTasks]) {
+      if (!seen.has(t.id)) {
+        seen.add(t.id);
+        combined.push(t);
+      }
+    }
+    return combined.slice(0, 5);
+  }, [overdueTasks, unassignedTasks]);
 
   // New task form state
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskDesc, setNewTaskDesc] = useState('');
   const [newTaskAgentId, setNewTaskAgentId] = useState(agents[0]?.id || '');
-  const [newTaskProjectId, setNewTaskProjectId] = useState(activeProject?.id || projects[0]?.id || '');
+  const [newTaskProjectId, setNewTaskProjectId] = useState(
+    activeProject?.id || projects[0]?.id || ''
+  );
   const [newTaskPriority, setNewTaskPriority] = useState<TaskPriority>('high');
   const [newTaskActionType, setNewTaskActionType] =
     useState<TaskActionPayload['actionType']>('incident_action');
@@ -70,61 +156,27 @@ export function LiveOperations() {
   const [newTaskDueDate, setNewTaskDueDate] = useState('');
   const [newTaskRequiresApproval, setNewTaskRequiresApproval] = useState(true);
 
-  const filteredTasks = useMemo(() => {
-    return tasks.filter((task) => {
-      if (selectedProjectId && task.projectId !== selectedProjectId) return false;
-      const project = projects.find((p) => p.id === task.projectId);
-      if (filterDomain !== 'all' && project && project.type !== filterDomain) return false;
-      if (filterPriority !== 'all' && task.priority !== filterPriority) return false;
-      return true;
-    });
-  }, [tasks, projects, selectedProjectId, filterDomain, filterPriority]);
+  const openDispatchDialog = () => {
+    setNewTaskProjectId(activeProject?.id || projects[0]?.id || '');
+    setIsCreatingTask(true);
+  };
 
-  const openIncidentsCount = useMemo(
-    () =>
-      incidents.filter(
-        (inc) =>
-          (!selectedProjectId || inc.projectId === selectedProjectId) &&
-          inc.status !== 'RESOLVED' &&
-          inc.status !== 'VERIFIED'
-      ).length,
-    [incidents, selectedProjectId]
-  );
-
-  const pendingProposalsCount = useMemo(
-    () =>
-      proposals.filter(
-        (p) =>
-          (!selectedProjectId || p.projectId === selectedProjectId) &&
-          p.status === 'pending_approval'
-      ).length,
-    [proposals, selectedProjectId]
-  );
-
-  const projectProposals = useMemo(
-    () => proposals.filter((p) => !selectedProjectId || p.projectId === selectedProjectId),
-    [proposals, selectedProjectId]
-  );
-
-  const columns: { id: TaskStatus; label: string; icon: any; color: string }[] = [
-    { id: 'backlog', label: 'Queued', icon: Clock, color: 'text-zinc-400' },
-    { id: 'in_progress', label: 'In Progress', icon: Activity, color: 'var(--accent)' },
-    { id: 'awaiting_approval', label: 'Awaiting Approval', icon: ShieldAlert, color: 'var(--status-warning)' },
-    { id: 'completed', label: 'Completed', icon: CheckCircle2, color: 'var(--accent)' },
-    { id: 'failed', label: 'Failed / Rejected', icon: AlertOctagon, color: 'var(--status-error)' },
-  ];
+  const formProject = projects.find((p) => p.id === newTaskProjectId) || activeProject;
+  const formVolunteers = formProject?.volunteers || [];
+  const formHalls = formProject?.halls || [];
 
   const handleCreateNewTask = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTaskTitle.trim()) return;
+    if (!newTaskTitle.trim() || !formProject) return;
 
-    const person = volunteers.find((v) => v.id === newTaskPersonId);
+    const person = formVolunteers.find((v) => v.id === newTaskPersonId);
 
     createTask({
       title: newTaskTitle.trim(),
       description: newTaskDesc.trim() || newTaskTitle.trim(),
       assignedAgentId: newTaskAgentId,
-      projectId: newTaskProjectId || activeProject?.id,
+      projectId: formProject.id,
+      projectTitle: formProject.title,
       requiresApproval: newTaskRequiresApproval,
       priority: newTaskPriority,
       hall: newTaskHall || person?.assignedHall || undefined,
@@ -139,359 +191,601 @@ export function LiveOperations() {
       },
     });
 
+    toast({
+      title: 'Operational task dispatched',
+      description: `"${newTaskTitle.trim()}" created for ${formProject.title}.`,
+      variant: 'success',
+    });
+
     setNewTaskTitle('');
     setNewTaskDesc('');
     setNewTaskDueDate('');
     setNewTaskPersonId('');
+    setNewTaskHall('');
     setIsCreatingTask(false);
   };
 
-  const subTabs: {
-    id: OperationsSubTab;
-    label: string;
-    icon: any;
-    count?: number;
-    alert?: boolean;
-  }[] = [
-    { id: 'kanban', label: 'Kanban Board', icon: Kanban, count: filteredTasks.length },
-    { id: 'volunteers', label: 'Tasks & Volunteers', icon: Users, count: volunteers.length },
-    { id: 'incidents', label: 'Incidents', icon: AlertTriangle, count: openIncidentsCount, alert: openIncidentsCount > 0 },
-    { id: 'vendors', label: 'Vendors', icon: Truck, count: activeProject?.vendors?.length || 0 },
+  const tabItems = [
+    {
+      id: 'overview',
+      label: 'Overview',
+      icon: <LayoutDashboard className="h-3.5 w-3.5" />,
+    },
+    {
+      id: 'incidents',
+      label: 'Incidents',
+      icon: <AlertTriangle className="h-3.5 w-3.5" />,
+      badge: openIncidents.length,
+    },
+    {
+      id: 'tasks',
+      label: 'Tasks',
+      icon: <ListChecks className="h-3.5 w-3.5" />,
+      badge: activeTasks.length,
+    },
+    {
+      id: 'volunteers',
+      label: 'Volunteers',
+      icon: <Users className="h-3.5 w-3.5" />,
+      badge: selectedProjectId ? volunteerStats.total : undefined,
+    },
+    {
+      id: 'vendors',
+      label: 'Vendors',
+      icon: <Truck className="h-3.5 w-3.5" />,
+      badge: selectedProjectId ? activeProject?.vendors?.length || 0 : undefined,
+    },
     {
       id: 'proposals',
       label: 'Proposals & Conflicts',
-      icon: Sparkles,
-      count: pendingProposalsCount + conflicts.length,
-      alert: pendingProposalsCount > 0 || conflicts.some((c) => c.severity === 'critical'),
+      icon: <Sparkles className="h-3.5 w-3.5" />,
+      badge: pendingApprovals.proposals.length + conflicts.length,
     },
   ];
 
   return (
     <div className="space-y-5">
-      {/* Header */}
+      {/* Control Tower Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <h1 className="text-display flex items-center gap-2" style={{ fontSize: '1.25rem' }}>
+            <h1
+              className="text-lg font-semibold tracking-tight flex items-center gap-2"
+              style={{ color: 'var(--text-primary)' }}
+            >
               <Activity className="h-5 w-5" style={{ color: 'var(--accent)' }} />
-              <span>Event Operations Mode</span>
+              <span>Operations Control Tower</span>
             </h1>
-            <span className="badge badge-accent">{filteredTasks.length} Tasks</span>
             {conflicts.length > 0 && (
-              <span className="badge badge-warning">
-                {conflicts.length} Conflict{conflicts.length > 1 ? 's' : ''} Detected
-              </span>
+              <Badge variant="warning" size="sm" dot>
+                {conflicts.length} Conflict{conflicts.length > 1 ? 's' : ''}
+              </Badge>
             )}
           </div>
-          <p className="text-body mt-1">
-            Live command hub for multi-agent execution, incident lifecycle, volunteer &amp; vendor ops, and conflict-checked proposals.
+          <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
+            Live incident triage, task assignments, volunteer coverage, vendor deliveries, and human approval gates.
           </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <select
+          <Select
+            aria-label="Filter operations by event"
             value={selectedProjectId || ''}
             onChange={(e) => setSelectedProjectId(e.target.value ? e.target.value : null)}
-            className="input-field text-xs w-auto"
-            style={{ padding: '6px 10px', height: '34px', borderRadius: 'var(--radius-md)' }}
+            containerClassName="w-48"
           >
-            <option value="">All Projects ({projects.length})</option>
+            <option value="">All Events ({projects.length})</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.title}
               </option>
             ))}
-          </select>
+          </Select>
 
-          <button
-            onClick={() => setIsCreatingTask(true)}
-            className="btn-primary flex items-center gap-2"
-            style={{ padding: '8px 16px', fontSize: '12px' }}
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setActiveTab('voice-inbox')}
+            leftIcon={<Inbox className="h-3.5 w-3.5" />}
           >
-            <Plus className="h-4 w-4" />
-            <span>Dispatch Task</span>
-          </button>
+            Voice Inbox
+          </Button>
+
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={openDispatchDialog}
+            leftIcon={<Plus className="h-3.5 w-3.5" />}
+          >
+            Dispatch Task
+          </Button>
         </div>
       </div>
 
-      {/* Sub-Tabs Navigation */}
-      <div
-        className="flex items-center gap-1.5 p-1.5 rounded-xl overflow-x-auto"
-        style={{
-          background: 'var(--bg-surface-1)',
-          border: '1px solid var(--border-subtle)',
-        }}
-      >
-        {subTabs.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = subTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setSubTab(tab.id)}
-              className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-all whitespace-nowrap"
-              style={{
-                background: isActive ? 'var(--accent-subtle)' : 'transparent',
-                color: isActive ? 'var(--accent)' : 'var(--text-secondary)',
-                border: isActive ? '1px solid var(--accent-border)' : '1px solid transparent',
-              }}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{tab.label}</span>
-              {typeof tab.count === 'number' && (
-                <span
-                  className={`badge ${
-                    tab.alert ? 'badge-warning' : isActive ? 'badge-accent' : 'badge-neutral'
-                  }`}
-                  style={{ fontSize: '10px', padding: '1px 6px' }}
-                >
-                  {tab.count}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      {/* Top Summary Bar: 6 Compact KpiCards via selectors.ts ONLY */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
+        <KpiCard
+          label="Open Incidents"
+          value={openIncidents.length}
+          status={openIncidents.length > 0 ? 'warning' : 'success'}
+          icon={<AlertTriangle className="h-4 w-4" />}
+          subtitle={openIncidents.length === 0 ? 'All clear' : 'Unresolved'}
+          onClick={() => setSubTab('incidents')}
+        />
+        <KpiCard
+          label="Critical Incidents"
+          value={criticalIncidents.length}
+          status={criticalIncidents.length > 0 ? 'danger' : 'neutral'}
+          icon={<Flame className="h-4 w-4" />}
+          subtitle={criticalIncidents.length > 0 ? 'Immediate triage' : 'None critical'}
+          onClick={() => setSubTab('incidents')}
+        />
+        <KpiCard
+          label="Active Tasks"
+          value={activeTasks.length}
+          status="info"
+          icon={<ListChecks className="h-4 w-4" />}
+          subtitle="In flight"
+          onClick={() => setSubTab('tasks')}
+        />
+        <KpiCard
+          label="Overdue Tasks"
+          value={overdueTasks.length}
+          status={overdueTasks.length > 0 ? 'danger' : 'success'}
+          icon={<Clock className="h-4 w-4" />}
+          subtitle={overdueTasks.length > 0 ? 'Past deadline' : 'On schedule'}
+          onClick={() => setSubTab('tasks')}
+        />
+        <KpiCard
+          label="Unassigned Tasks"
+          value={unassignedTasks.length}
+          status={unassignedTasks.length > 0 ? 'warning' : 'neutral'}
+          icon={<UserX className="h-4 w-4" />}
+          subtitle="Needs owner"
+          onClick={() => setSubTab('tasks')}
+        />
+        <KpiCard
+          label="Pending Approvals"
+          value={pendingApprovals.total}
+          status={pendingApprovals.total > 0 ? 'warning' : 'success'}
+          icon={<ShieldAlert className="h-4 w-4" />}
+          subtitle={`${pendingApprovals.tasks.length} tasks • ${pendingApprovals.proposals.length} proposals`}
+          onClick={() => setSubTab('proposals')}
+        />
       </div>
 
-      {/* Sub-tab 1: Kanban Board */}
-      {subTab === 'kanban' && (
-        <div className="space-y-4">
-          <div
-            className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg"
-            style={{
-              background: 'var(--bg-surface-1)',
-              border: '1px solid var(--border-subtle)',
-            }}
-          >
-            <div className="flex items-center gap-2 flex-wrap">
-              <div
-                className="flex items-center gap-1 p-0.5 rounded-md"
-                style={{
-                  background: 'var(--bg-surface-0)',
-                  border: '1px solid var(--border-subtle)',
-                }}
-              >
-                {(['all', 'event', 'podcast'] as const).map((dom) => (
+      {/* 6 Clean Tabs */}
+      <Tabs
+        items={tabItems}
+        value={subTab}
+        onChange={(id) => setSubTab(id as OperationsSubTab)}
+        variant="underline"
+        ariaLabel="Operations Control Tower sections"
+      />
+
+      {/* Tab 1: Overview */}
+      <TabPanel id="overview" activeValue={subTab} className="space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+          {/* High-Priority Incidents */}
+          <Card>
+            <CardHeader
+              title="High-Priority Incidents"
+              subtitle={`${openIncidents.length} open • ${criticalIncidents.length} critical`}
+              icon={<AlertTriangle className="h-4 w-4" />}
+              action={
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSubTab('incidents')}
+                  rightIcon={<ArrowRight className="h-3.5 w-3.5" />}
+                >
+                  All Incidents
+                </Button>
+              }
+            />
+            {highPriorityIncidents.length === 0 ? (
+              <p className="text-xs py-4 text-center" style={{ color: 'var(--text-secondary)' }}>
+                No open incidents. Operations running smoothly.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {highPriorityIncidents.map((inc) => (
                   <button
-                    key={dom}
-                    onClick={() => setFilterDomain(dom)}
-                    className="px-2.5 py-1 rounded text-xs font-medium transition-colors capitalize"
+                    key={inc.id}
+                    type="button"
+                    onClick={() => {
+                      setJumpIncidentId(inc.id);
+                      setSubTab('incidents');
+                    }}
+                    className="w-full text-left rounded-[8px] p-3 transition-default cursor-pointer hover:bg-[var(--bg-surface-2)]"
                     style={{
-                      background: filterDomain === dom ? 'var(--bg-surface-2)' : 'transparent',
-                      color: filterDomain === dom ? 'var(--text-primary)' : 'var(--text-tertiary)',
-                      border:
-                        filterDomain === dom
-                          ? '1px solid var(--border-strong)'
-                          : '1px solid transparent',
+                      background: 'var(--bg-surface-0)',
+                      border: '1px solid var(--border-subtle)',
                     }}
                   >
-                    {dom === 'all' ? 'All Domains' : `${dom}s`}
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <Badge
+                        variant={
+                          inc.severity === 'critical'
+                            ? 'danger'
+                            : inc.severity === 'high'
+                            ? 'warning'
+                            : 'info'
+                        }
+                        size="sm"
+                        dot
+                      >
+                        {inc.severity.toUpperCase()}
+                      </Badge>
+                      <span className="text-[11px] font-mono" style={{ color: 'var(--text-tertiary)' }}>
+                        {inc.status}
+                      </span>
+                    </div>
+                    <div
+                      className="text-xs font-semibold line-clamp-1"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      {inc.title}
+                    </div>
+                    <div
+                      className="text-[11px] mt-1 flex items-center justify-between gap-2"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      <span className="truncate">{inc.location}</span>
+                      <span className="shrink-0">{inc.responsiblePersonName || 'Unassigned'}</span>
+                    </div>
                   </button>
                 ))}
               </div>
-
-              <select
-                value={filterPriority}
-                onChange={(e) => setFilterPriority(e.target.value)}
-                className="input-field text-xs w-auto"
-                style={{ padding: '5px 10px', height: '32px', borderRadius: 'var(--radius-md)' }}
-              >
-                <option value="all">All Priorities</option>
-                <option value="critical">Critical</option>
-                <option value="high">High</option>
-                <option value="medium">Medium</option>
-                <option value="low">Low</option>
-              </select>
-            </div>
-
-            {selectedProjectId && (
-              <button
-                onClick={() => setSelectedProjectId(null)}
-                className="text-caption hover:underline"
-                style={{ color: 'var(--accent)' }}
-              >
-                Clear project filter
-              </button>
             )}
-          </div>
+          </Card>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-3.5 items-start">
-            {columns.map((col) => {
-              const ColIcon = col.icon;
-              const colTasks = filteredTasks.filter((t) => t.status === col.id);
-              const isApprovalCol = col.id === 'awaiting_approval';
-
-              return (
-                <div
-                  key={col.id}
-                  className="flex flex-col rounded-lg p-3 transition-all min-h-[460px]"
-                  style={{
-                    background: isApprovalCol ? 'rgba(245, 158, 11, 0.03)' : 'var(--bg-surface-0)',
-                    border: `1px solid ${
-                      isApprovalCol ? 'rgba(245, 158, 11, 0.25)' : 'var(--border-subtle)'
-                    }`,
-                  }}
+          {/* Overdue & Unassigned Tasks */}
+          <Card>
+            <CardHeader
+              title="Overdue & Unassigned Tasks"
+              subtitle={`${overdueTasks.length} overdue • ${unassignedTasks.length} unassigned`}
+              icon={<Clock className="h-4 w-4" />}
+              action={
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSubTab('tasks')}
+                  rightIcon={<ArrowRight className="h-3.5 w-3.5" />}
                 >
-                  <div
-                    className="flex items-center justify-between pb-2.5 mb-2.5"
-                    style={{ borderBottom: '1px solid var(--border-subtle)' }}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <ColIcon className="h-3.5 w-3.5" style={{ color: col.color }} />
-                      <span className="text-caption font-medium text-white">{col.label}</span>
-                    </div>
-                    <span
-                      className={`badge ${
-                        isApprovalCol && colTasks.length > 0 ? 'badge-warning' : 'badge-neutral'
-                      }`}
-                      style={{ fontSize: '10px', padding: '1px 6px' }}
+                  Task Board
+                </Button>
+              }
+            />
+            {urgentTasks.length === 0 ? (
+              <p className="text-xs py-4 text-center" style={{ color: 'var(--text-secondary)' }}>
+                All active tasks are assigned and on schedule.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {urgentTasks.map((task) => {
+                  const overdue = isTaskOverdue(task);
+                  const unassigned = !task.assignedPersonId && !task.assignedPersonName;
+
+                  return (
+                    <div
+                      key={task.id}
+                      className="rounded-[8px] p-3 space-y-2"
+                      style={{
+                        background: 'var(--bg-surface-0)',
+                        border: '1px solid var(--border-subtle)',
+                      }}
                     >
-                      {colTasks.length}
-                    </span>
-                  </div>
-
-                  <div className="space-y-2.5 flex-1 overflow-y-auto max-h-[640px] pr-0.5">
-                    {colTasks.length === 0 ? (
-                      <div className="py-12 text-center text-xs" style={{ color: 'var(--text-tertiary)' }}>
-                        No tasks in this lane
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {overdue && (
+                            <Badge variant="danger" size="sm">
+                              Overdue
+                            </Badge>
+                          )}
+                          {unassigned && (
+                            <Badge variant="warning" size="sm">
+                              Unassigned
+                            </Badge>
+                          )}
+                        </div>
+                        <span className="text-[11px] font-mono" style={{ color: 'var(--text-tertiary)' }}>
+                          {task.dueDate || 'No ETA'}
+                        </span>
                       </div>
-                    ) : (
-                      colTasks.map((task) => (
-                        <TaskItemCard
-                          key={task.id}
-                          task={task}
-                          onReviewApproval={(t) => setActiveApprovalTask(t)}
-                          onInspectExecution={(t) => setInspectingTask(t)}
-                        />
-                      ))
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+                      <div
+                        className="text-xs font-semibold line-clamp-1"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {task.title}
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                          {task.hall || task.assignedTeam || task.projectTitle}
+                        </span>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setSubTab('tasks')}
+                        >
+                          Assign / Act
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
 
-      {/* Sub-tab 2: Tasks & Volunteers */}
-      {subTab === 'volunteers' && (
+          {/* Pending Approvals & Proposals */}
+          <Card>
+            <CardHeader
+              title="Pending Approvals"
+              subtitle={`${pendingApprovals.tasks.length} task gates • ${pendingApprovals.proposals.length} proposals`}
+              icon={<ShieldAlert className="h-4 w-4" />}
+              action={
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSubTab('proposals')}
+                  rightIcon={<ArrowRight className="h-3.5 w-3.5" />}
+                >
+                  Review Queue
+                </Button>
+              }
+            />
+            {pendingApprovals.total === 0 ? (
+              <div className="py-4 text-center space-y-2">
+                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  No pending human approval gates.
+                </p>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setActiveTab('voice-inbox')}
+                >
+                  Open Voice Inbox
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {pendingApprovals.proposals.slice(0, 3).map((prop) => (
+                  <div
+                    key={prop.id}
+                    className="rounded-[8px] p-3 space-y-2"
+                    style={{
+                      background: 'var(--status-warning-bg)',
+                      border: '1px solid var(--status-warning-border)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="warning" size="sm">
+                        Proposal
+                      </Badge>
+                      <span className="text-[11px] font-mono" style={{ color: 'var(--text-tertiary)' }}>
+                        {prop.id}
+                      </span>
+                    </div>
+                    <p
+                      className="text-xs font-medium line-clamp-2"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      &ldquo;{prop.sourceTranscript || prop.sourceInstruction}&rdquo;
+                    </p>
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setSubTab('proposals')}
+                      >
+                        Inspect
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={prop.entityResolution?.ambiguous}
+                        onClick={() => {
+                          approveProposal(prop.id, 'Event Director');
+                          toast({
+                            title: 'Proposal approved',
+                            description: 'Shared event state updated.',
+                            variant: 'success',
+                          });
+                        }}
+                      >
+                        Approve
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+
+                {pendingApprovals.tasks.slice(0, 3).map((task) => (
+                  <div
+                    key={task.id}
+                    className="rounded-[8px] p-3 space-y-2"
+                    style={{
+                      background: 'var(--bg-surface-0)',
+                      border: '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="info" size="sm">
+                        Task Gate
+                      </Badge>
+                      <Badge variant="neutral" size="sm" className="uppercase">
+                        {task.priority}
+                      </Badge>
+                    </div>
+                    <div
+                      className="text-xs font-semibold line-clamp-1"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      {task.title}
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                        {task.hall || task.projectTitle}
+                      </span>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => setActiveApprovalTask(task)}
+                      >
+                        Review
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
+      </TabPanel>
+
+      {/* Tab 2: Incidents */}
+      <TabPanel id="incidents" activeValue={subTab}>
+        <IncidentManager
+          externalIncidentId={jumpIncidentId}
+          onClearExternalIncident={() => setJumpIncidentId(null)}
+        />
+      </TabPanel>
+
+      {/* Tab 3: Tasks (List view default + Kanban toggle) */}
+      <TabPanel id="tasks" activeValue={subTab}>
         <VolunteerTaskBoard
           onReviewApproval={(t) => setActiveApprovalTask(t)}
           onInspectExecution={(t) => setInspectingTask(t)}
         />
-      )}
+      </TabPanel>
 
-      {/* Sub-tab 3: Incident Management */}
-      {subTab === 'incidents' && <IncidentManager />}
+      {/* Tab 4: Volunteers */}
+      <TabPanel id="volunteers" activeValue={subTab}>
+        <VolunteersDirectory />
+      </TabPanel>
 
-      {/* Sub-tab 4: Vendor Management */}
-      {subTab === 'vendors' && <VendorManager />}
+      {/* Tab 5: Vendors */}
+      <TabPanel id="vendors" activeValue={subTab}>
+        <VendorManager />
+      </TabPanel>
 
-      {/* Sub-tab 5: Proposals & Conflicts */}
-      {subTab === 'proposals' && (
-        <div className="space-y-6">
-          {/* Active Detected Conflicts */}
-          <div
-            className="rounded-xl p-5 space-y-3"
-            style={{
-              background: 'var(--bg-surface-1)',
-              border: '1px solid var(--border-default)',
-            }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-                <AlertOctagon
-                  className="h-4 w-4"
-                  style={{ color: conflicts.length > 0 ? '#f87171' : 'var(--accent)' }}
-                />
-                <span>Live Conflict Engine ({conflicts.length})</span>
-              </h2>
-              <span className="text-[11px] text-zinc-400">
-                Continuously checks speaker overlaps, hall collisions, missing volunteers, vendor blockers &amp; task dependencies
-              </span>
-            </div>
+      {/* Tab 6: Proposals & Conflicts */}
+      <TabPanel id="proposals" activeValue={subTab} className="space-y-6">
+        {/* Live Conflict Engine */}
+        <Card className="space-y-3">
+          <CardHeader
+            title={`Live Conflict Engine (${conflicts.length})`}
+            subtitle="Checks speaker overlaps, hall collisions, missing volunteers, vendor blockers & task dependencies"
+            icon={<AlertOctagon className="h-4 w-4" />}
+          />
 
-            {conflicts.length === 0 ? (
-              <p className="text-xs text-emerald-400 flex items-center gap-2 py-2">
-                <CheckCircle2 className="h-4 w-4" />
-                <span>All active sessions, halls, volunteers, and task dependencies are conflict-free.</span>
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {conflicts.map((conflict) => (
-                  <div
-                    key={conflict.id}
-                    className="rounded-lg p-3.5 space-y-1.5"
-                    style={{
-                      background: 'var(--bg-surface-0)',
-                      border: `1px solid ${
-                        conflict.severity === 'critical'
-                          ? 'rgba(239, 68, 68, 0.35)'
-                          : 'rgba(245, 158, 11, 0.3)'
-                      }`,
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-white">{conflict.title}</span>
-                      <span
-                        className={`badge ${
-                          conflict.severity === 'critical' ? 'badge-error' : 'badge-warning'
-                        } uppercase`}
-                        style={{ fontSize: '9px' }}
-                      >
-                        {conflict.severity}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-zinc-300">{conflict.description}</p>
-                    {conflict.suggestedFix && (
-                      <p className="text-[11px]" style={{ color: 'var(--accent)' }}>
-                        Suggested Fix: {conflict.suggestedFix}
-                      </p>
-                    )}
+          {conflicts.length === 0 ? (
+            <StatusIndicator
+              status="success"
+              label="All active sessions, halls, volunteers, and task dependencies are conflict-free."
+            />
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {conflicts.map((conflict) => (
+                <div
+                  key={conflict.id}
+                  className="rounded-[10px] p-3.5 space-y-1.5"
+                  style={{
+                    background: 'var(--bg-surface-0)',
+                    border: `1px solid ${
+                      conflict.severity === 'critical'
+                        ? 'var(--status-danger-border)'
+                        : 'var(--status-warning-border)'
+                    }`,
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      {conflict.title}
+                    </span>
+                    <Badge
+                      variant={conflict.severity === 'critical' ? 'danger' : 'warning'}
+                      size="sm"
+                      className="uppercase"
+                    >
+                      {conflict.severity}
+                    </Badge>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Staged Operational Proposals Queue */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-                <Sparkles className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-                <span>Operational Proposals Queue ({projectProposals.length})</span>
-              </h2>
-              <button
-                type="button"
-                onClick={() => setActiveTab('command')}
-                className="btn-secondary text-xs py-1 px-3"
-              >
-                Open Voice Command Center →
-              </button>
+                  <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    {conflict.description}
+                  </p>
+                  {conflict.suggestedFix && (
+                    <p className="text-xs font-medium" style={{ color: 'var(--accent)' }}>
+                      Suggested Fix: {conflict.suggestedFix}
+                    </p>
+                  )}
+                </div>
+              ))}
             </div>
+          )}
+        </Card>
 
-            {projectProposals.length === 0 ? (
-              <div className="surface-1 rounded-xl p-8 text-center text-xs text-zinc-400">
-                No operational proposals staged yet. Use Voice Command Center or Incident Voice Reporting to analyze an instruction and stage a proposal.
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {projectProposals.map((prop) => (
-                  <OperationalProposalReview
-                    key={prop.id}
-                    proposal={prop}
-                    isStaged={prop.status === 'pending_approval'}
-                    onApprove={(id) => approveProposal(id, 'Event Director')}
-                    onReject={(id, reason) => rejectProposal(id, reason, 'Event Director')}
-                    onNavigateTab={(tab) => setActiveTab(tab)}
-                  />
-                ))}
-              </div>
-            )}
+        {/* Staged Operational Proposals Queue */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2
+              className="text-sm font-semibold flex items-center gap-2"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <Sparkles className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+              <span>Operational Proposals Queue ({projectProposals.length})</span>
+            </h2>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setActiveTab('voice-inbox')}
+              rightIcon={<ArrowRight className="h-3.5 w-3.5" />}
+            >
+              Open Voice Inbox
+            </Button>
           </div>
+
+          {projectProposals.length === 0 ? (
+            <EmptyState
+              icon={<Sparkles className="h-5 w-5" />}
+              title="No operational proposals staged"
+              description="Use the Voice Inbox or Incident Voice Reporting to analyze an instruction and stage a proposal."
+              action={
+                <Button variant="primary" size="sm" onClick={() => setActiveTab('voice-inbox')}>
+                  Open Voice Inbox
+                </Button>
+              }
+            />
+          ) : (
+            <div className="space-y-4">
+              {projectProposals.map((prop) => (
+                <OperationalProposalReview
+                  key={prop.id}
+                  proposal={prop}
+                  isStaged={prop.status === 'pending_approval'}
+                  onApprove={(id) => {
+                    approveProposal(id, 'Event Director');
+                    toast({
+                      title: 'Proposal approved',
+                      description: 'Shared event state updated.',
+                      variant: 'success',
+                    });
+                  }}
+                  onReject={(id, reason) => {
+                    rejectProposal(id, reason, 'Event Director');
+                    toast({
+                      title: 'Proposal rejected',
+                      description: reason,
+                      variant: 'warning',
+                    });
+                  }}
+                  onNavigateTab={(tab) => setActiveTab(tab)}
+                />
+              ))}
+            </div>
+          )}
         </div>
-      )}
+      </TabPanel>
 
       {/* Approval Modal */}
       {activeApprovalTask && (
@@ -510,218 +804,147 @@ export function LiveOperations() {
         />
       )}
 
-      {/* Dispatch New Task Modal */}
-      {isCreatingTask && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)' }}
-        >
-          <div
-            className="relative w-full max-w-lg rounded-xl p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto"
-            style={{
-              background: 'var(--bg-surface-1)',
-              border: '1px solid var(--border-strong)',
-            }}
-          >
-            <button
-              onClick={() => setIsCreatingTask(false)}
-              className="absolute top-4 right-4 text-zinc-400 hover:text-white"
+      {/* Dispatch New Task Dialog */}
+      <Dialog
+        open={isCreatingTask}
+        onClose={() => setIsCreatingTask(false)}
+        title="Dispatch Operational Task"
+        description="Assign an operational task to an AI agent and on-ground volunteer with an optional supervisor approval gate."
+        size="lg"
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setIsCreatingTask(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="dispatch-task-form" variant="primary" size="sm">
+              Dispatch Task
+            </Button>
+          </>
+        }
+      >
+        <form id="dispatch-task-form" onSubmit={handleCreateNewTask} className="space-y-3.5">
+          <Input
+            label="Task Title"
+            required
+            value={newTaskTitle}
+            onChange={(e) => setNewTaskTitle(e.target.value)}
+            placeholder="e.g. Coordinate Hall B projector splitter replacement..."
+          />
+
+          <Textarea
+            label="Operational Instructions / Action Details"
+            rows={3}
+            value={newTaskDesc}
+            onChange={(e) => setNewTaskDesc(e.target.value)}
+            placeholder="Describe what the agent or volunteer should execute..."
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Select
+              label="Assign Agent"
+              value={newTaskAgentId}
+              onChange={(e) => setNewTaskAgentId(e.target.value)}
             >
-              <X className="h-4 w-4" />
-            </button>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.avatar} {a.name}
+                </option>
+              ))}
+            </Select>
 
-            <h3 className="text-subheading" style={{ fontSize: '1.1rem', fontWeight: 600 }}>
-              Dispatch Operational Task
-            </h3>
-            <p className="text-body mt-1 mb-4">
-              Assign an operational task to an AI agent and on-ground volunteer with optional supervisor approval gate.
-            </p>
+            <Select
+              label="Target Event"
+              value={newTaskProjectId}
+              onChange={(e) => {
+                setNewTaskProjectId(e.target.value);
+                setNewTaskPersonId('');
+                setNewTaskHall('');
+              }}
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
+                </option>
+              ))}
+            </Select>
 
-            <form onSubmit={handleCreateNewTask} className="space-y-3.5">
-              <div>
-                <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Task Title
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newTaskTitle}
-                  onChange={(e) => setNewTaskTitle(e.target.value)}
-                  placeholder="e.g. Coordinate Hall B projector splitter replacement..."
-                  className="input-field w-full text-xs"
-                />
-              </div>
+            <Select
+              label="Action Type"
+              value={newTaskActionType}
+              onChange={(e) =>
+                setNewTaskActionType(e.target.value as TaskActionPayload['actionType'])
+              }
+            >
+              <option value="incident_action">Incident Action</option>
+              <option value="schedule_shift">Schedule Shift</option>
+              <option value="stage_announcement">Stage Announcement</option>
+              <option value="notification_prep">Notification Prep</option>
+              <option value="database_update">Database Update</option>
+            </Select>
 
-              <div>
-                <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Operational Instructions / Action Details
-                </label>
-                <textarea
-                  rows={3}
-                  value={newTaskDesc}
-                  onChange={(e) => setNewTaskDesc(e.target.value)}
-                  placeholder="Describe what the agent or volunteer should execute..."
-                  className="input-field w-full text-xs resize-none"
-                />
-              </div>
+            <Select
+              label="Priority"
+              value={newTaskPriority}
+              onChange={(e) => setNewTaskPriority(e.target.value as TaskPriority)}
+            >
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </Select>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Assign Agent
-                  </label>
-                  <select
-                    value={newTaskAgentId}
-                    onChange={(e) => setNewTaskAgentId(e.target.value)}
-                    className="input-field w-full text-xs"
-                  >
-                    {agents.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.avatar} {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+            <Select
+              label="Assign Volunteer (Optional)"
+              value={newTaskPersonId}
+              onChange={(e) => setNewTaskPersonId(e.target.value)}
+            >
+              <option value="">Agent / Team Pool</option>
+              {formVolunteers.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name} ({v.team})
+                </option>
+              ))}
+            </Select>
 
-                <div>
-                  <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Target Project
-                  </label>
-                  <select
-                    value={newTaskProjectId}
-                    onChange={(e) => setNewTaskProjectId(e.target.value)}
-                    className="input-field w-full text-xs"
-                  >
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Action Type
-                  </label>
-                  <select
-                    value={newTaskActionType}
-                    onChange={(e) =>
-                      setNewTaskActionType(e.target.value as TaskActionPayload['actionType'])
-                    }
-                    className="input-field w-full text-xs"
-                  >
-                    <option value="incident_action">Incident Action</option>
-                    <option value="schedule_shift">Schedule Shift</option>
-                    <option value="stage_announcement">Stage Announcement</option>
-                    <option value="notification_prep">Notification Prep</option>
-                    <option value="database_update">Database Update</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Priority
-                  </label>
-                  <select
-                    value={newTaskPriority}
-                    onChange={(e) => setNewTaskPriority(e.target.value as TaskPriority)}
-                    className="input-field w-full text-xs"
-                  >
-                    <option value="critical">Critical</option>
-                    <option value="high">High</option>
-                    <option value="medium">Medium</option>
-                    <option value="low">Low</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Assign Volunteer (Optional)
-                  </label>
-                  <select
-                    value={newTaskPersonId}
-                    onChange={(e) => setNewTaskPersonId(e.target.value)}
-                    className="input-field w-full text-xs"
-                  >
-                    <option value="">Agent / Team Pool</option>
-                    {volunteers.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name} ({v.team})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Hall / Location
-                  </label>
-                  <select
-                    value={newTaskHall}
-                    onChange={(e) => setNewTaskHall(e.target.value)}
-                    className="input-field w-full text-xs"
-                  >
-                    <option value="">General Venue</option>
-                    {halls.map((h) => (
-                      <option key={h.id} value={h.name}>
-                        {h.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Due Date / ETA (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={newTaskDueDate}
-                  onChange={(e) => setNewTaskDueDate(e.target.value)}
-                  placeholder="e.g. Day 1 • 02:00 PM"
-                  className="input-field w-full text-xs"
-                />
-              </div>
-
-              <div className="flex items-center gap-2 pt-1">
-                <input
-                  type="checkbox"
-                  id="reqApproval"
-                  checked={newTaskRequiresApproval}
-                  onChange={(e) => setNewTaskRequiresApproval(e.target.checked)}
-                  className="rounded accent-emerald-500"
-                />
-                <label htmlFor="reqApproval" className="text-xs cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
-                  Require Human Supervisor Approval before execution
-                </label>
-              </div>
-
-              <div
-                className="flex justify-end gap-2 pt-4"
-                style={{ borderTop: '1px solid var(--border-subtle)' }}
-              >
-                <button
-                  type="button"
-                  onClick={() => setIsCreatingTask(false)}
-                  className="btn-secondary"
-                  style={{ padding: '6px 14px', fontSize: '12px' }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-primary"
-                  style={{ padding: '7px 18px', fontSize: '12px' }}
-                >
-                  Dispatch Task
-                </button>
-              </div>
-            </form>
+            <Select
+              label="Hall / Location"
+              value={newTaskHall}
+              onChange={(e) => setNewTaskHall(e.target.value)}
+            >
+              <option value="">General Venue</option>
+              {formHalls.map((h) => (
+                <option key={h.id} value={h.name}>
+                  {h.name}
+                </option>
+              ))}
+            </Select>
           </div>
-        </div>
-      )}
+
+          <Input
+            label="Due Date / ETA (Optional)"
+            value={newTaskDueDate}
+            onChange={(e) => setNewTaskDueDate(e.target.value)}
+            placeholder="e.g. 2026-12-27 14:00 or Day 1 • 02:00 PM"
+          />
+
+          <div className="flex items-center gap-2 pt-1">
+            <input
+              type="checkbox"
+              id="reqApproval"
+              checked={newTaskRequiresApproval}
+              onChange={(e) => setNewTaskRequiresApproval(e.target.checked)}
+              className="h-4 w-4 rounded"
+            />
+            <label
+              htmlFor="reqApproval"
+              className="text-xs cursor-pointer font-medium"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              Require Human Supervisor Approval before execution
+            </label>
+          </div>
+        </form>
+      </Dialog>
     </div>
   );
 }

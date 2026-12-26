@@ -2,31 +2,77 @@
 
 import React from 'react';
 import { useEchoFrame } from '@/lib/store';
-import { EchoFrameTab } from '@/lib/types';
+import { EchoFrameTab, EventLifecycleStatus } from '@/lib/types';
 import {
-  LayoutDashboard,
-  Bot,
-  Mic2,
+  deriveEventLifecycleStatus,
+  getOpenIncidents,
+  getPendingApprovals,
+  getPendingQaCount,
+  isDemoProject,
+} from '@/lib/selectors';
+import { Badge, BadgeVariant, Drawer, Select } from '@/components/ui';
+import {
   Activity,
+  Briefcase,
   CalendarRange,
-  Sliders,
-  Sparkles,
+  Clock,
+  LayoutDashboard,
+  MessageSquare,
+  Mic2,
+  PanelLeft,
+  PanelLeftClose,
+  Plug,
   Radio,
+  Settings,
+  Sparkles,
   Users,
-  Cpu,
 } from 'lucide-react';
 
 export interface SidebarProps {
-  isOpen?: boolean;
-  onClose?: () => void;
+  isCollapsed?: boolean;
+  onToggleCollapse?: () => void;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
 }
 
-export function Sidebar({ isOpen = true }: SidebarProps) {
+interface NavItemConfig {
+  id: EchoFrameTab;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  badge?: string | number;
+  badgeVariant?: BadgeVariant;
+}
+
+interface NavGroupConfig {
+  title: string;
+  items: NavItemConfig[];
+}
+
+function getLifecycleVariant(status: EventLifecycleStatus): BadgeVariant {
+  switch (status) {
+    case 'Live':
+      return 'success';
+    case 'Preparing':
+      return 'warning';
+    case 'Upcoming':
+      return 'info';
+    case 'Completed':
+      return 'neutral';
+    case 'Archived':
+      return 'neutral';
+  }
+}
+
+export function Sidebar({
+  isCollapsed = false,
+  onToggleCollapse,
+  mobileOpen = false,
+  onCloseMobile,
+}: SidebarProps) {
   const {
     activeTab,
     setActiveTab,
     tasks,
-    agents,
     projects,
     selectedProjectId,
     setSelectedProjectId,
@@ -34,247 +80,368 @@ export function Sidebar({ isOpen = true }: SidebarProps) {
     proposals,
     conflicts,
     announcements,
+    qaQuestions,
     sarvamSettings,
   } = useEchoFrame();
 
-  if (!isOpen) return null;
-
   const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0];
-  const pendingApprovalTasks = tasks.filter((t) => t.status === 'awaiting_approval').length;
-  const pendingProposals = proposals.filter((p) => p.status === 'pending_approval').length;
-  const pendingApprovalsCount = pendingApprovalTasks + pendingProposals;
+  const isDemo = isDemoProject(activeProject);
+  const lifecycleStatus = deriveEventLifecycleStatus(activeProject);
 
-  const openIncidentsCount = incidents.filter(
-    (inc) =>
-      (!activeProject || inc.projectId === activeProject.id) &&
-      inc.status !== 'RESOLVED' &&
-      inc.status !== 'VERIFIED'
-  ).length;
+  const openIncidentsCount = getOpenIncidents(incidents, activeProject?.id).length;
+  const pendingApprovals = getPendingApprovals(tasks, proposals, activeProject?.id);
+  const opsBadgeCount = openIncidentsCount + pendingApprovals.total;
+  const pendingQaCount = getPendingQaCount(qaQuestions, activeProject?.id);
 
   const draftAnnouncementsCount = announcements.filter(
     (ann) => (!activeProject || ann.projectId === activeProject.id) && ann.status === 'draft'
   ).length;
 
   const attendeeCount = activeProject?.attendees?.length || 0;
-  const opsBadgeCount = pendingApprovalsCount + openIncidentsCount;
 
-  const navItems = [
+  const navGroups: NavGroupConfig[] = [
     {
-      id: 'operator',
-      label: 'Event Operator',
-      icon: Sparkles,
-      highlight: true,
-      description: 'Conversational Planner',
+      title: 'Workspace',
+      items: [
+        {
+          id: 'overview',
+          label: 'Overview',
+          icon: LayoutDashboard,
+        },
+        {
+          id: 'events',
+          label: 'Events',
+          icon: CalendarRange,
+          badge: projects.length,
+          badgeVariant: 'neutral',
+        },
+        {
+          id: 'operations',
+          label: 'Operations',
+          icon: Activity,
+          badge: opsBadgeCount > 0 ? opsBadgeCount : undefined,
+          badgeVariant: openIncidentsCount > 0 ? 'warning' : 'accent',
+        },
+        {
+          id: 'schedule',
+          label: 'Schedule & Halls',
+          icon: Clock,
+          badge: conflicts.length > 0 ? conflicts.length : undefined,
+          badgeVariant: conflicts.length > 0 ? 'danger' : 'neutral',
+        },
+        {
+          id: 'attendees',
+          label: 'Attendees',
+          icon: Users,
+          badge: attendeeCount > 0 ? attendeeCount : undefined,
+          badgeVariant: 'neutral',
+        },
+        {
+          id: 'team-vendors',
+          label: 'Team & Vendors',
+          icon: Briefcase,
+        },
+      ],
     },
     {
-      id: 'dashboard',
-      label: 'Live Dashboard',
-      icon: LayoutDashboard,
-      badge: conflicts.length > 0 ? `${conflicts.length}!` : undefined,
-      badgeColor: conflicts.length > 0 ? 'warning' : 'neutral',
-      description: 'Event health & KPIs',
+      title: 'Event Experience',
+      items: [
+        {
+          id: 'stage-host',
+          label: 'Stage & Announcements',
+          icon: Radio,
+          badge: draftAnnouncementsCount > 0 ? draftAnnouncementsCount : undefined,
+          badgeVariant: 'info',
+        },
+        {
+          id: 'voice-inbox',
+          label: 'Voice Inbox',
+          icon: Mic2,
+        },
+        {
+          id: 'audience-qa',
+          label: 'Audience Q&A',
+          icon: MessageSquare,
+          badge: pendingQaCount > 0 ? pendingQaCount : undefined,
+          badgeVariant: 'accent',
+        },
+      ],
     },
     {
-      id: 'operations',
-      label: 'Operations',
-      icon: Activity,
-      badge: opsBadgeCount > 0 ? `${opsBadgeCount}` : undefined,
-      badgeColor: 'warning',
-      description: 'Incidents, tasks & approvals',
-    },
-    {
-      id: 'stage-host',
-      label: 'AI Stage Host',
-      icon: Radio,
-      badge: draftAnnouncementsCount > 0 ? `${draftAnnouncementsCount}` : undefined,
-      badgeColor: 'neutral',
-      description: 'Sarvam PA & Q&A',
-    },
-    {
-      id: 'attendees',
-      label: 'Personal AI & Roster',
-      icon: Users,
-      badge: `${attendeeCount}`,
-      badgeColor: 'neutral',
-      description: 'Attendee AI Companion',
-    },
-    {
-      id: 'command',
-      label: 'Voice Command',
-      icon: Mic2,
-      description: 'Sarvam STT & intelligence',
-    },
-    {
-      id: 'agents',
-      label: 'Agent Studio',
-      icon: Bot,
-      badge: `${agents.length}`,
-      description: 'Roles & Sarvam voices',
-    },
-    {
-      id: 'projects',
-      label: 'Events & Podcasts',
-      icon: CalendarRange,
-      description: 'Halls, speakers & agenda',
-    },
-    {
-      id: 'settings',
-      label: 'Integrations',
-      icon: Sliders,
-      description: 'Sarvam AI & Supabase',
+      title: 'Configuration',
+      items: [
+        {
+          id: 'integrations',
+          label: 'Integrations',
+          icon: Plug,
+        },
+        {
+          id: 'settings',
+          label: 'Settings',
+          icon: Settings,
+        },
+      ],
     },
   ];
 
-  return (
-    <aside
-      className="w-56 flex-shrink-0 hidden md:flex flex-col justify-between"
-      style={{
-        background: 'var(--bg-surface-0)',
-        borderRight: '1px solid var(--border-subtle)',
-      }}
-    >
-      {/* Navigation */}
-      <div className="px-3 py-4 space-y-0.5">
-        <div className="text-label px-3 pb-2">Active Event</div>
-        {activeProject && (
-          <div className="px-2 pb-3">
-            <select
+  const handleSelectNav = (tab: EchoFrameTab) => {
+    setActiveTab(tab);
+    onCloseMobile?.();
+  };
+
+  const renderSidebarBody = (collapsed: boolean, isMobileDrawer: boolean) => (
+    <div className="flex h-full flex-col justify-between">
+      <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
+        {/* Brand & Collapse Control */}
+        <div
+          className={[
+            'flex items-center px-1.5 pb-2',
+            collapsed ? 'justify-center' : 'justify-between',
+          ].join(' ')}
+          style={{ borderBottom: '1px solid var(--border-subtle)' }}
+        >
+          {!collapsed && (
+            <button
+              type="button"
+              onClick={() => handleSelectNav('overview')}
+              className="flex items-center gap-2.5 text-left min-w-0 cursor-pointer"
+            >
+              <div
+                className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-[8px]"
+                style={{
+                  background: 'var(--accent)',
+                  color: 'var(--text-inverse)',
+                }}
+              >
+                <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <div
+                  className="text-sm font-semibold tracking-tight truncate"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  EchoFrame
+                </div>
+                <div className="text-[11px] truncate" style={{ color: 'var(--text-tertiary)' }}>
+                  Event Operations OS
+                </div>
+              </div>
+            </button>
+          )}
+
+          {!isMobileDrawer && onToggleCollapse && (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-[8px] transition-default cursor-pointer hover:bg-[var(--bg-surface-2)]"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {collapsed ? (
+                <PanelLeft className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+          )}
+        </div>
+
+        {/* Active Event Selector & Workspace Identity */}
+        {!collapsed && activeProject && (
+          <div
+            className="rounded-[10px] p-2.5 space-y-2"
+            style={{
+              background: 'var(--bg-surface-1)',
+              border: '1px solid var(--border-default)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span
+                className="text-[10px] font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--text-tertiary)' }}
+              >
+                Active Event
+              </span>
+              <Badge variant={getLifecycleVariant(lifecycleStatus)} size="sm" dot>
+                {lifecycleStatus}
+              </Badge>
+            </div>
+
+            <Select
               value={activeProject.id}
               onChange={(e) => setSelectedProjectId(e.target.value)}
               aria-label="Select active event"
-              className="w-full rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-zinc-100 focus:outline-none cursor-pointer"
-              style={{
-                background: 'var(--bg-surface-2)',
-                border: '1px solid var(--border-default)',
-              }}
+              className="h-8 text-xs font-medium"
             >
               {projects.map((proj) => (
-                <option key={proj.id} value={proj.id} className="bg-zinc-900 text-zinc-100">
+                <option key={proj.id} value={proj.id}>
                   {proj.title}
                 </option>
               ))}
-            </select>
+            </Select>
+
+            {isDemo && (
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <Badge variant="info" size="sm">
+                  Demo Workspace
+                </Badge>
+                <span className="text-[11px] truncate" style={{ color: 'var(--text-tertiary)' }}>
+                  Seeded sample
+                </span>
+              </div>
+            )}
           </div>
         )}
 
-        <div className="text-label px-3 pb-2">Navigation</div>
-
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeTab === item.id;
-
-          return (
-            <button
-              key={item.id}
-              onClick={() => setActiveTab(item.id as EchoFrameTab)}
-              className="w-full group flex items-center justify-between rounded-lg px-3 py-2 text-left transition-default"
-              style={{
-                background: isActive ? 'var(--accent-subtle)' : 'transparent',
-                border: isActive ? '1px solid var(--accent-border)' : '1px solid transparent',
-              }}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
+        {/* Navigation Groups */}
+        <nav aria-label="Primary navigation" className="space-y-4">
+          {navGroups.map((group) => (
+            <div key={group.title} className="space-y-1">
+              {!collapsed && (
                 <div
-                  className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md transition-default"
-                  style={{
-                    background: isActive ? 'var(--accent)' : 'var(--bg-surface-2)',
-                    color: isActive ? 'var(--text-inverse)' : 'var(--text-tertiary)',
-                  }}
+                  className="px-2.5 text-[10px] font-semibold uppercase tracking-wider"
+                  style={{ color: 'var(--text-tertiary)' }}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  {group.title}
                 </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1">
-                    <span
-                      className="text-xs font-semibold truncate"
-                      style={{ color: isActive ? 'var(--accent)' : 'var(--text-primary)' }}
-                    >
-                      {item.label}
-                    </span>
-                    {item.highlight && (
-                      <Sparkles className="h-2.5 w-2.5 flex-shrink-0" style={{ color: 'var(--accent)', opacity: 0.7 }} />
-                    )}
-                  </div>
-                  <span className="text-caption block truncate" style={{ fontSize: '10px' }}>
-                    {item.description}
-                  </span>
-                </div>
-              </div>
-
-              {/* Badge */}
-              {item.badge && (
-                <span
-                  className={`badge flex-shrink-0 ${
-                    item.badgeColor === 'warning' ? 'badge-warning' : 'badge-neutral'
-                  }`}
-                  style={{ fontSize: '9px', padding: '1px 6px' }}
-                >
-                  {item.badge}
-                </span>
               )}
-            </button>
-          );
-        })}
+
+              <div className="space-y-0.5">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleSelectNav(item.id)}
+                      title={collapsed ? item.label : undefined}
+                      aria-label={item.label}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={[
+                        'w-full flex items-center rounded-[8px] transition-default cursor-pointer',
+                        collapsed ? 'justify-center px-2 py-2' : 'justify-between px-2.5 py-1.5',
+                      ].join(' ')}
+                      style={{
+                        background: isActive ? 'var(--accent-subtle)' : 'transparent',
+                        color: isActive ? 'var(--accent)' : 'var(--text-secondary)',
+                        border: isActive
+                          ? '1px solid var(--accent-border)'
+                          : '1px solid transparent',
+                      }}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
+                        {!collapsed && (
+                          <span
+                            className="text-[13px] font-medium truncate"
+                            style={{
+                              color: isActive ? 'var(--accent)' : 'var(--text-primary)',
+                            }}
+                          >
+                            {item.label}
+                          </span>
+                        )}
+                      </span>
+
+                      {!collapsed && item.badge !== undefined && (
+                        <Badge variant={item.badgeVariant || 'neutral'} size="sm">
+                          {item.badge}
+                        </Badge>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </nav>
       </div>
 
-      {/* Bottom Status */}
-      <div className="px-3 py-3" style={{ borderTop: '1px solid var(--border-subtle)' }}>
-        <div
-          className="rounded-lg p-3 space-y-2"
-          style={{ background: 'var(--bg-surface-1)', border: '1px solid var(--border-subtle)' }}
+      {/* Footer: AI Event Operator Shortcut & Status */}
+      <div
+        className="px-2.5 py-3 space-y-2"
+        style={{ borderTop: '1px solid var(--border-subtle)' }}
+      >
+        <button
+          type="button"
+          onClick={() => handleSelectNav('operator')}
+          title={collapsed ? 'AI Event Operator' : undefined}
+          aria-label="Open AI Event Operator"
+          className={[
+            'w-full flex items-center rounded-[8px] transition-default cursor-pointer',
+            collapsed ? 'justify-center px-2 py-2' : 'justify-between px-2.5 py-2',
+          ].join(' ')}
+          style={{
+            background: activeTab === 'operator' ? 'var(--accent-subtle)' : 'var(--bg-surface-1)',
+            color: activeTab === 'operator' ? 'var(--accent)' : 'var(--text-primary)',
+            border: `1px solid ${
+              activeTab === 'operator' ? 'var(--accent-border)' : 'var(--border-default)'
+            }`,
+          }}
         >
-          <div className="flex items-center justify-between">
-            <span className="text-caption flex items-center gap-1.5">
-              <Cpu className="h-3 w-3" style={{ color: 'var(--accent)' }} />
-              Sarvam AI
-            </span>
-            <span
-              className="badge badge-accent"
-              style={{ fontSize: '8px', padding: '1px 5px' }}
-            >
-              {sarvamSettings.defaultLanguage}
-            </span>
-          </div>
-
-          <div className="space-y-1 text-[10px]">
-            <div className="flex items-center justify-between">
-              <span style={{ color: 'var(--text-tertiary)' }}>Open Incidents</span>
-              <span
-                className="font-semibold"
-                style={{ color: openIncidentsCount > 0 ? '#f87171' : 'var(--accent)' }}
-              >
-                {openIncidentsCount}
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span style={{ color: 'var(--text-tertiary)' }}>Conflicts</span>
-              <span
-                className="font-semibold"
-                style={{ color: conflicts.length > 0 ? '#fbbf24' : 'var(--accent)' }}
-              >
-                {conflicts.length}
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span style={{ color: 'var(--text-tertiary)' }}>Pending Approvals</span>
-              <span
-                className="font-semibold"
-                style={{ color: pendingApprovalsCount > 0 ? '#fbbf24' : 'var(--accent)' }}
-              >
-                {pendingApprovalsCount}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between px-1 mt-3">
-          <span className="text-caption" style={{ fontSize: '9px' }}>EchoFrame Event OS</span>
-          <span className="text-caption flex items-center gap-1" style={{ fontSize: '9px', color: 'var(--accent)' }}>
-            <span className="status-dot status-dot-live" style={{ width: '4px', height: '4px' }} />
-            Online
+          <span className="flex items-center gap-2 min-w-0">
+            <Sparkles
+              className="h-4 w-4 flex-shrink-0"
+              style={{ color: 'var(--accent)' }}
+              aria-hidden="true"
+            />
+            {!collapsed && (
+              <span className="text-xs font-semibold truncate">AI Event Operator</span>
+            )}
           </span>
-        </div>
+        </button>
+
+        {!collapsed && (
+          <div className="flex items-center justify-between px-1.5 text-[11px]">
+            <span style={{ color: 'var(--text-tertiary)' }}>
+              Sarvam {sarvamSettings.defaultLanguage}
+            </span>
+            <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--status-success)' }}>
+              <span
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ background: 'var(--status-success)' }}
+                aria-hidden="true"
+              />
+              Ready
+            </span>
+          </div>
+        )}
       </div>
-    </aside>
+    </div>
+  );
+
+  return (
+    <>
+      {/* Desktop Sidebar */}
+      <aside
+        className={[
+          'hidden md:flex flex-col flex-shrink-0 transition-default',
+          isCollapsed ? 'w-16' : 'w-60',
+        ].join(' ')}
+        style={{
+          background: 'var(--bg-surface-0)',
+          borderRight: '1px solid var(--border-subtle)',
+        }}
+      >
+        {renderSidebarBody(isCollapsed, false)}
+      </aside>
+
+      {/* Mobile Navigation Drawer */}
+      <Drawer
+        open={mobileOpen}
+        onClose={() => onCloseMobile?.()}
+        side="left"
+        widthClassName="w-72 max-w-[85vw]"
+        title="EchoFrame Workspace"
+        description={activeProject?.title}
+      >
+        <div className="-mx-5 -my-4 h-[calc(100%+2rem)]">
+          {renderSidebarBody(false, true)}
+        </div>
+      </Drawer>
+    </>
   );
 }

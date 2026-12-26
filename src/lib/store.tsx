@@ -50,6 +50,19 @@ import confetti from 'canvas-confetti';
 
 export type { EchoFrameTab };
 
+export function normalizeTab(tab: EchoFrameTab): EchoFrameTab {
+  switch (tab) {
+    case 'dashboard':
+      return 'overview';
+    case 'projects':
+      return 'events';
+    case 'command':
+      return 'voice-inbox';
+    default:
+      return tab;
+  }
+}
+
 export const DEFAULT_SARVAM_SETTINGS: SarvamSettings = {
   apiKey: '',
   defaultLanguage: 'en-IN',
@@ -220,7 +233,10 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
   const [proposals, setProposals] = useState<OperationalProposal[]>(INITIAL_PROPOSALS);
   const [sarvamSettings, setSarvamSettingsState] = useState<SarvamSettings>(DEFAULT_SARVAM_SETTINGS);
   const [supabaseSettings, setSupabaseSettingsState] = useState<SupabaseSettings>(DEFAULT_SUPABASE_SETTINGS);
-  const [activeTab, setActiveTab] = useState<EchoFrameTab>('operator');
+  const [activeTab, setActiveTabState] = useState<EchoFrameTab>('overview');
+  const setActiveTab = useCallback((tab: EchoFrameTab) => {
+    setActiveTabState(normalizeTab(tab));
+  }, []);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>('proj-bharat-2026');
   const [activeApprovalTask, setActiveApprovalTask] = useState<Task | null>(null);
   const [activeExecutionResult, setActiveExecutionResult] = useState<ExecutionResult | null>(null);
@@ -916,7 +932,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
       setIsExecutingWorkflow(false);
       setActiveTab('operations');
     },
-    [agents, projects, createTask, addActivityLog]
+    [agents, projects, createTask, addActivityLog, setActiveTab]
   );
 
   const launchEventFromBrief = useCallback(
@@ -1074,7 +1090,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
       setActiveTab('operations');
       return newProject;
     },
-    [agents, createTask, addActivityLog]
+    [agents, createTask, addActivityLog, setActiveTab]
   );
 
   // --- Incidents ---

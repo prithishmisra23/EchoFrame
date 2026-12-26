@@ -3,6 +3,29 @@
 import React, { useState, useMemo } from 'react';
 import { useEchoFrame } from '@/lib/store';
 import { Task, TaskPriority, TaskStatus, Volunteer } from '@/lib/types';
+import { getProjectTasks, isTaskOverdue } from '@/lib/selectors';
+import { TaskItemCard } from './TaskItemCard';
+import {
+  Badge,
+  BadgeVariant,
+  Button,
+  Card,
+  Dialog,
+  EmptyState,
+  Input,
+  SearchFilterBar,
+  Select,
+  StatusIndicator,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  Tabs,
+  Textarea,
+  useToast,
+} from '@/components/ui';
 import {
   Users,
   Plus,
@@ -10,12 +33,13 @@ import {
   Clock,
   MapPin,
   ShieldCheck,
-  Search,
   Link2,
-  X,
   UserPlus,
-  ListChecks,
   ShieldAlert,
+  LayoutList,
+  Kanban,
+  Phone,
+  Mail,
 } from 'lucide-react';
 
 interface VolunteerTaskBoardProps {
@@ -23,14 +47,463 @@ interface VolunteerTaskBoardProps {
   onInspectExecution: (task: Task) => void;
 }
 
-const AVAILABILITY_STYLES: Record<
+const AVAILABILITY_META: Record<
   Volunteer['availability'],
-  { label: string; badge: string; dot: string }
+  { label: string; tone: BadgeVariant }
 > = {
-  available: { label: 'Available', badge: 'badge-accent', dot: '#34d399' },
-  busy: { label: 'Busy', badge: 'badge-warning', dot: '#f59e0b' },
-  off_duty: { label: 'Off Duty', badge: 'badge-neutral', dot: '#71717a' },
+  available: { label: 'Available', tone: 'success' },
+  busy: { label: 'Busy', tone: 'warning' },
+  off_duty: { label: 'Off Duty', tone: 'neutral' },
 };
+
+const PRIORITY_BADGE: Record<TaskPriority, BadgeVariant> = {
+  critical: 'danger',
+  high: 'warning',
+  medium: 'info',
+  low: 'neutral',
+};
+
+const TASK_STATUS_META: Record<TaskStatus, { label: string; tone: BadgeVariant }> = {
+  backlog: { label: 'Queued', tone: 'neutral' },
+  in_progress: { label: 'In Progress', tone: 'info' },
+  awaiting_approval: { label: 'Awaiting Approval', tone: 'warning' },
+  completed: { label: 'Completed', tone: 'success' },
+  failed: { label: 'Failed / Rejected', tone: 'danger' },
+};
+
+export function VolunteersDirectory() {
+  const { projects, selectedProjectId, tasks, addVolunteer, updateVolunteer } = useEchoFrame();
+  const { toast } = useToast();
+
+  const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0];
+  const scopedProjects = useMemo(
+    () => (selectedProjectId ? projects.filter((p) => p.id === selectedProjectId) : projects),
+    [projects, selectedProjectId]
+  );
+
+  const volunteers = useMemo(
+    () =>
+      scopedProjects.flatMap((proj) =>
+        (proj.volunteers || []).map((v) => ({
+          ...v,
+          _projectId: proj.id,
+          _projectTitle: proj.title,
+        }))
+      ),
+    [scopedProjects]
+  );
+
+  const halls = activeProject?.halls || [];
+  const projectTasks = useMemo(
+    () => getProjectTasks(tasks, selectedProjectId),
+    [tasks, selectedProjectId]
+  );
+
+  const [volSearch, setVolSearch] = useState('');
+  const [volTeamFilter, setVolTeamFilter] = useState<string>('all');
+  const [volAvailFilter, setVolAvailFilter] = useState<'all' | Volunteer['availability']>('all');
+  const [showAddVolunteer, setShowAddVolunteer] = useState(false);
+
+  // Add Volunteer form
+  const [volProjectId, setVolProjectId] = useState(activeProject?.id || projects[0]?.id || '');
+  const [volName, setVolName] = useState('');
+  const [volRole, setVolRole] = useState('');
+  const [volTeam, setVolTeam] = useState('AV Tech');
+  const [volHall, setVolHall] = useState(halls[0]?.name || 'Main Venue');
+  const [volPhone, setVolPhone] = useState('');
+  const [volEmail, setVolEmail] = useState('');
+  const [volAvailability, setVolAvailability] = useState<Volunteer['availability']>('available');
+
+  const openAddVolunteerDialog = () => {
+    setVolProjectId(activeProject?.id || projects[0]?.id || '');
+    setVolHall(activeProject?.halls?.[0]?.name || 'Main Venue');
+    setShowAddVolunteer(true);
+  };
+
+  const uniqueTeams = useMemo(() => {
+    const set = new Set<string>(['AV Tech', 'Stage Ops', 'Registration', 'Hospitality']);
+    volunteers.forEach((v) => v.team && set.add(v.team));
+    return Array.from(set);
+  }, [volunteers]);
+
+  const uniqueHalls = useMemo(() => {
+    const set = new Set<string>();
+    scopedProjects.forEach((p) => (p.halls || []).forEach((h) => set.add(h.name)));
+    volunteers.forEach((v) => v.assignedHall && set.add(v.assignedHall));
+    return Array.from(set);
+  }, [scopedProjects, volunteers]);
+
+  const teamStats = useMemo(() => {
+    return uniqueTeams.map((team) => {
+      const members = volunteers.filter((v) => v.team === team);
+      const avail = members.filter((v) => v.availability === 'available').length;
+      const busy = members.filter((v) => v.availability === 'busy').length;
+      const activeTasks = projectTasks.filter(
+        (t) => t.assignedTeam === team && t.status !== 'completed' && t.status !== 'failed'
+      ).length;
+      return { team, total: members.length, avail, busy, activeTasks };
+    });
+  }, [uniqueTeams, volunteers, projectTasks]);
+
+  const filteredVolunteers = useMemo(() => {
+    return volunteers.filter((v) => {
+      if (volTeamFilter !== 'all' && v.team !== volTeamFilter) return false;
+      if (volAvailFilter !== 'all' && v.availability !== volAvailFilter) return false;
+      if (volSearch.trim()) {
+        const q = volSearch.toLowerCase();
+        const hay = `${v.name} ${v.role} ${v.team} ${v.assignedHall} ${v.phone} ${v.email}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [volunteers, volTeamFilter, volAvailFilter, volSearch]);
+
+  const handleAddVolunteer = (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetProjectId = volProjectId || activeProject?.id;
+    if (!volName.trim() || !targetProjectId) return;
+
+    addVolunteer(targetProjectId, {
+      name: volName.trim(),
+      role: volRole.trim() || 'Operations Volunteer',
+      team: volTeam,
+      assignedHall: volHall || 'All Zones',
+      phone: volPhone.trim() || '+91 98000 00000',
+      email: volEmail.trim() || 'volunteer@echoframe.org',
+      availability: volAvailability,
+    });
+
+    toast({
+      title: 'Volunteer added',
+      description: `${volName.trim()} joined ${volTeam}.`,
+      variant: 'success',
+    });
+
+    setVolName('');
+    setVolRole('');
+    setVolPhone('');
+    setVolEmail('');
+    setShowAddVolunteer(false);
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Team Summary Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {teamStats.map((ts) => {
+          const isSelected = volTeamFilter === ts.team;
+          return (
+            <button
+              key={ts.team}
+              type="button"
+              onClick={() => setVolTeamFilter(isSelected ? 'all' : ts.team)}
+              className="text-left rounded-[12px] p-3.5 transition-default cursor-pointer"
+              style={{
+                background: isSelected ? 'var(--accent-subtle)' : 'var(--bg-surface-1)',
+                border: `1px solid ${isSelected ? 'var(--accent-border)' : 'var(--border-default)'}`,
+                boxShadow: 'var(--shadow-sm)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  {ts.team}
+                </span>
+                <span className="text-[11px] font-mono" style={{ color: 'var(--text-tertiary)' }}>
+                  {ts.total} staff
+                </span>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+                <span style={{ color: 'var(--status-success)' }}>{ts.avail} avail</span>
+                <span style={{ color: 'var(--status-warning)' }}>{ts.busy} busy</span>
+                <span style={{ color: 'var(--text-tertiary)' }}>• {ts.activeTasks} open tasks</span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Filter & Add Bar */}
+      <SearchFilterBar
+        searchValue={volSearch}
+        onSearchChange={setVolSearch}
+        placeholder="Search volunteer name, role, hall, phone..."
+        ariaLabel="Search volunteers"
+        resultCount={filteredVolunteers.length}
+        filters={
+          <>
+            <Select
+              aria-label="Filter volunteers by team"
+              value={volTeamFilter}
+              onChange={(e) => setVolTeamFilter(e.target.value)}
+              containerClassName="w-40"
+            >
+              <option value="all">All Teams</option>
+              {uniqueTeams.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </Select>
+            <Select
+              aria-label="Filter volunteers by availability"
+              value={volAvailFilter}
+              onChange={(e) =>
+                setVolAvailFilter(e.target.value as 'all' | Volunteer['availability'])
+              }
+              containerClassName="w-40"
+            >
+              <option value="all">All Availability</option>
+              <option value="available">Available</option>
+              <option value="busy">Busy</option>
+              <option value="off_duty">Off Duty</option>
+            </Select>
+          </>
+        }
+        actions={
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={openAddVolunteerDialog}
+            leftIcon={<UserPlus className="h-3.5 w-3.5" />}
+          >
+            Add Volunteer
+          </Button>
+        }
+      />
+
+      {/* Directory Table */}
+      {filteredVolunteers.length === 0 ? (
+        <EmptyState
+          icon={<Users className="h-5 w-5" />}
+          title="No volunteers match current filters"
+          description="Adjust your team or availability filter, or add a new team member."
+          action={
+            <Button variant="primary" size="sm" onClick={openAddVolunteerDialog}>
+              Add Volunteer
+            </Button>
+          }
+        />
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Volunteer &amp; Role</TableHead>
+              <TableHead>Team</TableHead>
+              <TableHead>Assigned Hall</TableHead>
+              <TableHead>Availability</TableHead>
+              <TableHead>Contact</TableHead>
+              <TableHead>Assigned Tasks</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {filteredVolunteers.map((vol) => {
+              const availMeta = AVAILABILITY_META[vol.availability];
+              const assignedTasks = projectTasks.filter(
+                (t) =>
+                  (t.assignedPersonId === vol.id || t.assignedPersonName === vol.name) &&
+                  t.status !== 'completed' &&
+                  t.status !== 'failed'
+              );
+
+              return (
+                <TableRow key={`${vol._projectId}-${vol.id}`}>
+                  <TableCell>
+                    <div>
+                      <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {vol.name}
+                      </div>
+                      <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                        {vol.role}
+                        {!selectedProjectId && (
+                          <span style={{ color: 'var(--text-tertiary)' }}> • {vol._projectTitle}</span>
+                        )}
+                      </div>
+                    </div>
+                  </TableCell>
+
+                  <TableCell>
+                    <Select
+                      aria-label={`Change team for ${vol.name}`}
+                      value={vol.team}
+                      onChange={(e) => {
+                        updateVolunteer(vol._projectId, { ...vol, team: e.target.value });
+                        toast({ title: 'Team updated', description: `${vol.name} → ${e.target.value}` });
+                      }}
+                      className="h-8 text-xs min-w-[130px]"
+                    >
+                      {uniqueTeams.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </Select>
+                  </TableCell>
+
+                  <TableCell>
+                    <div className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-primary)' }}>
+                      <MapPin className="h-3.5 w-3.5 flex-shrink-0" style={{ color: 'var(--accent)' }} />
+                      <span>{vol.assignedHall}</span>
+                    </div>
+                  </TableCell>
+
+                  <TableCell>
+                    <div className="flex flex-col gap-1.5 min-w-[130px]">
+                      <StatusIndicator status={availMeta.tone} label={availMeta.label} />
+                      <Select
+                        aria-label={`Change availability for ${vol.name}`}
+                        value={vol.availability}
+                        onChange={(e) => {
+                          const next = e.target.value as Volunteer['availability'];
+                          updateVolunteer(vol._projectId, { ...vol, availability: next });
+                          toast({
+                            title: 'Availability updated',
+                            description: `${vol.name} is now ${AVAILABILITY_META[next].label}.`,
+                          });
+                        }}
+                        className="h-7 text-[11px]"
+                      >
+                        <option value="available">Available</option>
+                        <option value="busy">Busy</option>
+                        <option value="off_duty">Off Duty</option>
+                      </Select>
+                    </div>
+                  </TableCell>
+
+                  <TableCell>
+                    <div className="space-y-0.5 text-xs">
+                      <div
+                        className="flex items-center gap-1.5 font-mono"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        <Phone className="h-3 w-3 flex-shrink-0" />
+                        <span>{vol.phone}</span>
+                      </div>
+                      <div
+                        className="flex items-center gap-1.5"
+                        style={{ color: 'var(--text-tertiary)' }}
+                      >
+                        <Mail className="h-3 w-3 flex-shrink-0" />
+                        <span className="truncate max-w-[170px]">{vol.email}</span>
+                      </div>
+                    </div>
+                  </TableCell>
+
+                  <TableCell>
+                    {assignedTasks.length === 0 ? (
+                      <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
+                        No open tasks
+                      </span>
+                    ) : (
+                      <div className="space-y-1 max-w-[220px]">
+                        <Badge variant="accent" size="sm">
+                          {assignedTasks.length} active
+                        </Badge>
+                        <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                          {assignedTasks[0].title}
+                        </div>
+                      </div>
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      )}
+
+      {/* Add Volunteer Dialog */}
+      <Dialog
+        open={showAddVolunteer}
+        onClose={() => setShowAddVolunteer(false)}
+        title="Add Volunteer"
+        description="Assign a staff member or volunteer to an event team and hall."
+        size="md"
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setShowAddVolunteer(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="add-volunteer-form" variant="primary" size="sm">
+              Save Volunteer
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="add-volunteer-form"
+          onSubmit={handleAddVolunteer}
+          className="grid grid-cols-1 sm:grid-cols-2 gap-3.5"
+        >
+          <Input
+            label="Full Name"
+            required
+            value={volName}
+            onChange={(e) => setVolName(e.target.value)}
+            placeholder="e.g. Ananya Rao"
+          />
+          <Input
+            label="Role"
+            value={volRole}
+            onChange={(e) => setVolRole(e.target.value)}
+            placeholder="e.g. Stage Lead"
+          />
+          <Select
+            label="Event"
+            value={volProjectId}
+            onChange={(e) => setVolProjectId(e.target.value)}
+          >
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title}
+              </option>
+            ))}
+          </Select>
+          <Select label="Team" value={volTeam} onChange={(e) => setVolTeam(e.target.value)}>
+            {uniqueTeams.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </Select>
+          <Select
+            label="Assigned Hall"
+            value={volHall}
+            onChange={(e) => setVolHall(e.target.value)}
+          >
+            {uniqueHalls.map((h) => (
+              <option key={h} value={h}>
+                {h}
+              </option>
+            ))}
+            <option value="All Zones">All Zones</option>
+          </Select>
+          <Select
+            label="Availability"
+            value={volAvailability}
+            onChange={(e) => setVolAvailability(e.target.value as Volunteer['availability'])}
+          >
+            <option value="available">Available</option>
+            <option value="busy">Busy</option>
+            <option value="off_duty">Off Duty</option>
+          </Select>
+          <Input
+            label="Phone"
+            value={volPhone}
+            onChange={(e) => setVolPhone(e.target.value)}
+            placeholder="+91 98000 00000"
+          />
+          <Input
+            label="Email"
+            type="email"
+            value={volEmail}
+            onChange={(e) => setVolEmail(e.target.value)}
+            placeholder="name@event.org"
+          />
+        </form>
+      </Dialog>
+    </div>
+  );
+}
 
 export function VolunteerTaskBoard({
   onReviewApproval,
@@ -41,139 +514,126 @@ export function VolunteerTaskBoard({
     selectedProjectId,
     tasks,
     agents,
-    addVolunteer,
-    updateVolunteer,
     createTask,
     updateTask,
     updateTaskStatus,
     verifyTaskCompletion,
   } = useEchoFrame();
+  const { toast } = useToast();
 
   const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0];
-  const volunteers = activeProject?.volunteers || [];
-  const halls = activeProject?.halls || [];
+  const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
 
-  const projectTasks = useMemo(
-    () => tasks.filter((t) => !selectedProjectId || t.projectId === selectedProjectId),
-    [tasks, selectedProjectId]
-  );
-
-  // Task Filters: Team, Person, Hall, Priority, Status + Search
-  const [filterTeam, setFilterTeam] = useState<string>('all');
-  const [filterPerson, setFilterPerson] = useState<string>('all');
-  const [filterHall, setFilterHall] = useState<string>('all');
+  // 7 Required Filters: Event, Priority, Status, Assignee (Person), Team, Hall, Due Date (+ search)
+  const [filterEventOverride, setFilterEventOverride] = useState<string | null>(null);
+  const filterEventId = filterEventOverride ?? (selectedProjectId || 'all');
   const [filterPriority, setFilterPriority] = useState<'all' | TaskPriority>('all');
   const [filterStatus, setFilterStatus] = useState<'all' | TaskStatus>('all');
+  const [filterPerson, setFilterPerson] = useState<string>('all');
+  const [filterTeam, setFilterTeam] = useState<string>('all');
+  const [filterHall, setFilterHall] = useState<string>('all');
+  const [filterDueDate, setFilterDueDate] = useState<'all' | 'overdue' | 'has_due' | 'no_due'>('all');
   const [taskSearch, setTaskSearch] = useState('');
 
-  // Volunteer Filter
-  const [volTeamFilter, setVolTeamFilter] = useState<string>('all');
-
-  // Modals
-  const [showAddVolunteer, setShowAddVolunteer] = useState(false);
   const [showAddTask, setShowAddTask] = useState(false);
 
-  // New Volunteer form state
-  const [volName, setVolName] = useState('');
-  const [volRole, setVolRole] = useState('');
-  const [volTeam, setVolTeam] = useState('AV Tech');
-  const [volHall, setVolHall] = useState(halls[0]?.name || 'Kalam Grand Auditorium');
-  const [volPhone, setVolPhone] = useState('');
-  const [volEmail, setVolEmail] = useState('');
-  const [volAvailability, setVolAvailability] = useState<Volunteer['availability']>('available');
-
   // New Task form state
+  const [taskProjectId, setTaskProjectId] = useState(activeProject?.id || projects[0]?.id || '');
   const [taskTitle, setTaskTitle] = useState('');
   const [taskDesc, setTaskDesc] = useState('');
   const [taskTeam, setTaskTeam] = useState('AV Tech');
   const [taskPersonId, setTaskPersonId] = useState('');
-  const [taskHall, setTaskHall] = useState(halls[0]?.name || '');
+  const [taskHall, setTaskHall] = useState('');
   const [taskPriority, setTaskPriority] = useState<TaskPriority>('high');
   const [taskDueDate, setTaskDueDate] = useState('');
   const [taskAgentId, setTaskAgentId] = useState(agents[0]?.id || 'agent-chronos');
   const [taskDependsOn, setTaskDependsOn] = useState<string[]>([]);
   const [taskRequiresApproval, setTaskRequiresApproval] = useState(false);
 
+  const openAddTaskDialog = () => {
+    setTaskProjectId(activeProject?.id || projects[0]?.id || '');
+    setShowAddTask(true);
+  };
+
+  const scopedVolunteers = useMemo(() => {
+    const targetProjects =
+      filterEventId === 'all' ? projects : projects.filter((p) => p.id === filterEventId);
+    return targetProjects.flatMap((p) => p.volunteers || []);
+  }, [projects, filterEventId]);
+
+  const formProject = projects.find((p) => p.id === taskProjectId) || activeProject;
+  const formVolunteers = formProject?.volunteers || [];
+  const formHalls = formProject?.halls || [];
+
+  const scopedTasks = useMemo(
+    () => getProjectTasks(tasks, filterEventId === 'all' ? null : filterEventId),
+    [tasks, filterEventId]
+  );
+
   const uniqueTeams = useMemo(() => {
     const set = new Set<string>(['AV Tech', 'Stage Ops', 'Registration', 'Hospitality']);
-    volunteers.forEach((v) => v.team && set.add(v.team));
-    projectTasks.forEach((t) => t.assignedTeam && set.add(t.assignedTeam));
+    scopedVolunteers.forEach((v) => v.team && set.add(v.team));
+    scopedTasks.forEach((t) => t.assignedTeam && set.add(t.assignedTeam));
     return Array.from(set);
-  }, [volunteers, projectTasks]);
+  }, [scopedVolunteers, scopedTasks]);
 
   const uniqueHalls = useMemo(() => {
     const set = new Set<string>();
-    halls.forEach((h) => set.add(h.name));
-    volunteers.forEach((v) => v.assignedHall && set.add(v.assignedHall));
-    projectTasks.forEach((t) => t.hall && set.add(t.hall));
+    const targetProjects =
+      filterEventId === 'all' ? projects : projects.filter((p) => p.id === filterEventId);
+    targetProjects.forEach((p) => (p.halls || []).forEach((h) => set.add(h.name)));
+    scopedVolunteers.forEach((v) => v.assignedHall && set.add(v.assignedHall));
+    scopedTasks.forEach((t) => t.hall && set.add(t.hall));
     return Array.from(set);
-  }, [halls, volunteers, projectTasks]);
-
-  const teamStats = useMemo(() => {
-    return uniqueTeams.map((team) => {
-      const members = volunteers.filter((v) => v.team === team);
-      const avail = members.filter((v) => v.availability === 'available').length;
-      const busy = members.filter((v) => v.availability === 'busy').length;
-      const activeTasks = projectTasks.filter(
-        (t) => t.assignedTeam === team && t.status !== 'completed'
-      ).length;
-      return { team, total: members.length, avail, busy, activeTasks };
-    });
-  }, [uniqueTeams, volunteers, projectTasks]);
-
-  const filteredVolunteers = useMemo(() => {
-    return volunteers.filter((v) => volTeamFilter === 'all' || v.team === volTeamFilter);
-  }, [volunteers, volTeamFilter]);
+  }, [projects, filterEventId, scopedVolunteers, scopedTasks]);
 
   const filteredTasks = useMemo(() => {
-    return projectTasks.filter((t) => {
-      if (filterTeam !== 'all' && t.assignedTeam !== filterTeam) return false;
-      if (
+    return scopedTasks.filter((t) => {
+      if (filterPriority !== 'all' && t.priority !== filterPriority) return false;
+      if (filterStatus !== 'all' && t.status !== filterStatus) return false;
+      if (filterPerson === 'unassigned') {
+        if (t.assignedPersonId || t.assignedPersonName) return false;
+      } else if (
         filterPerson !== 'all' &&
         t.assignedPersonId !== filterPerson &&
         t.assignedPersonName !== filterPerson
       ) {
         return false;
       }
+      if (filterTeam !== 'all' && t.assignedTeam !== filterTeam) return false;
       if (filterHall !== 'all' && t.hall !== filterHall) return false;
-      if (filterPriority !== 'all' && t.priority !== filterPriority) return false;
-      if (filterStatus !== 'all' && t.status !== filterStatus) return false;
+      if (filterDueDate === 'overdue' && !isTaskOverdue(t)) return false;
+      if (filterDueDate === 'has_due' && !t.dueDate) return false;
+      if (filterDueDate === 'no_due' && Boolean(t.dueDate)) return false;
+
       if (taskSearch.trim()) {
         const q = taskSearch.toLowerCase();
-        const hay = `${t.title} ${t.description} ${t.assignedPersonName || ''} ${t.assignedTeam || ''} ${t.hall || ''}`.toLowerCase();
+        const hay = `${t.title} ${t.description} ${t.assignedPersonName || ''} ${
+          t.assignedTeam || ''
+        } ${t.hall || ''} ${t.projectTitle}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [projectTasks, filterTeam, filterPerson, filterHall, filterPriority, filterStatus, taskSearch]);
-
-  const handleAddVolunteer = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!volName.trim() || !activeProject) return;
-    addVolunteer(activeProject.id, {
-      name: volName.trim(),
-      role: volRole.trim() || 'Operations Volunteer',
-      team: volTeam,
-      assignedHall: volHall,
-      phone: volPhone.trim() || '+91 98000 00000',
-      email: volEmail.trim() || 'volunteer@thinkforbharat.org',
-      availability: volAvailability,
-    });
-    setVolName('');
-    setVolRole('');
-    setVolPhone('');
-    setVolEmail('');
-    setShowAddVolunteer(false);
-  };
+  }, [
+    scopedTasks,
+    filterPriority,
+    filterStatus,
+    filterPerson,
+    filterTeam,
+    filterHall,
+    filterDueDate,
+    taskSearch,
+  ]);
 
   const handleCreateTask = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!taskTitle.trim() || !activeProject) return;
-    const person = volunteers.find((v) => v.id === taskPersonId);
+    if (!taskTitle.trim() || !formProject) return;
+    const person = formVolunteers.find((v) => v.id === taskPersonId);
 
     createTask({
-      projectId: activeProject.id,
-      projectTitle: activeProject.title,
+      projectId: formProject.id,
+      projectTitle: formProject.title,
       title: taskTitle.trim(),
       description: taskDesc.trim() || taskTitle.trim(),
       assignedAgentId: taskAgentId,
@@ -197,21 +657,35 @@ export function VolunteerTaskBoard({
       },
     });
 
+    toast({
+      title: 'Task created',
+      description: `"${taskTitle.trim()}" added to ${formProject.title}.`,
+      variant: 'success',
+    });
+
     setTaskTitle('');
     setTaskDesc('');
     setTaskDueDate('');
+    setTaskPersonId('');
     setTaskDependsOn([]);
     setShowAddTask(false);
   };
 
   const handleReassignTaskPerson = (task: Task, volId: string) => {
-    const vol = volunteers.find((v) => v.id === volId);
+    const taskProj = projects.find((p) => p.id === task.projectId);
+    const pool = taskProj?.volunteers || scopedVolunteers;
+    const vol = pool.find((v) => v.id === volId);
     updateTask({
       ...task,
       assignedPersonId: vol?.id,
       assignedPersonName: vol?.name,
       assignedTeam: vol?.team || task.assignedTeam,
       hall: task.hall || vol?.assignedHall,
+    });
+    toast({
+      title: vol ? 'Task assigned' : 'Task unassigned',
+      description: vol ? `Assigned to ${vol.name}.` : `${task.title} returned to team pool.`,
+      variant: 'info',
     });
   };
 
@@ -221,669 +695,654 @@ export function VolunteerTaskBoard({
     );
   };
 
+  const clearAllFilters = () => {
+    setFilterEventOverride(null);
+    setFilterPriority('all');
+    setFilterStatus('all');
+    setFilterPerson('all');
+    setFilterTeam('all');
+    setFilterHall('all');
+    setFilterDueDate('all');
+    setTaskSearch('');
+  };
+
+  const kanbanColumns: { id: TaskStatus; label: string }[] = [
+    { id: 'backlog', label: 'Queued' },
+    { id: 'in_progress', label: 'In Progress' },
+    { id: 'awaiting_approval', label: 'Awaiting Approval' },
+    { id: 'completed', label: 'Completed' },
+    { id: 'failed', label: 'Failed / Rejected' },
+  ];
+
   return (
-    <div className="space-y-6">
-      {/* Team Management Overview */}
-      <div className="space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-              <Users className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-              <span>Teams &amp; Volunteer Directory ({volunteers.length})</span>
-            </h2>
-            <p className="text-xs text-zinc-400">
-              Manage event teams, role assignments, hall coverage, and real-time volunteer availability.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowAddVolunteer((v) => !v)}
-              className="btn-secondary text-xs"
-            >
-              <UserPlus className="h-3.5 w-3.5" />
-              <span>Add Volunteer</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowAddTask((v) => !v)}
-              className="btn-primary text-xs"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Assign Task</span>
-            </button>
-          </div>
+    <div className="space-y-4">
+      {/* Header Controls & View Switcher (Default: List View) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+            Operational Tasks ({filteredTasks.length})
+          </h2>
+          <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+            Track assignments, prerequisite dependencies, approvals, and completion sign-off.
+          </p>
         </div>
 
-        {/* Team Summary Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          {teamStats.map((ts) => {
-            const isSelected = volTeamFilter === ts.team;
-            return (
-              <button
-                key={ts.team}
-                type="button"
-                onClick={() => setVolTeamFilter(isSelected ? 'all' : ts.team)}
-                className="text-left rounded-lg p-3 transition-all"
-                style={{
-                  background: isSelected ? 'var(--bg-surface-2)' : 'var(--bg-surface-1)',
-                  border: `1px solid ${isSelected ? 'var(--accent-border)' : 'var(--border-subtle)'}`,
-                }}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white">{ts.team}</span>
-                  <span className="text-[10px] font-mono text-zinc-400">{ts.total} staff</span>
-                </div>
-                <div className="mt-1.5 flex items-center gap-2 text-[10px]">
-                  <span className="text-emerald-400">{ts.avail} avail</span>
-                  <span className="text-amber-400">{ts.busy} busy</span>
-                  <span className="text-zinc-500">• {ts.activeTasks} open tasks</span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <Tabs
+            variant="segmented"
+            size="sm"
+            ariaLabel="Task view mode"
+            value={viewMode}
+            onChange={(id) => setViewMode(id as 'list' | 'kanban')}
+            items={[
+              { id: 'list', label: 'List', icon: <LayoutList className="h-3.5 w-3.5" /> },
+              { id: 'kanban', label: 'Kanban', icon: <Kanban className="h-3.5 w-3.5" /> },
+            ]}
+          />
 
-        {/* Add Volunteer Form */}
-        {showAddVolunteer && (
-          <form
-            onSubmit={handleAddVolunteer}
-            className="rounded-xl p-4 space-y-3"
-            style={{ background: 'var(--bg-surface-1)', border: '1px solid var(--border-strong)' }}
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={openAddTaskDialog}
+            leftIcon={<Plus className="h-3.5 w-3.5" />}
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold text-white">Add Volunteer to {activeProject?.title}</h3>
-              <button type="button" onClick={() => setShowAddVolunteer(false)} className="text-zinc-400 hover:text-white">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <input
-                type="text"
-                required
-                value={volName}
-                onChange={(e) => setVolName(e.target.value)}
-                placeholder="Full Name *"
-                className="input-field text-xs py-1.5"
-              />
-              <input
-                type="text"
-                value={volRole}
-                onChange={(e) => setVolRole(e.target.value)}
-                placeholder="Role (e.g. Stage Lead)"
-                className="input-field text-xs py-1.5"
-              />
-              <select
-                value={volTeam}
-                onChange={(e) => setVolTeam(e.target.value)}
-                className="input-field text-xs py-1.5"
-              >
-                {uniqueTeams.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={volHall}
-                onChange={(e) => setVolHall(e.target.value)}
-                className="input-field text-xs py-1.5"
-              >
-                {uniqueHalls.map((h) => (
-                  <option key={h} value={h}>
-                    {h}
-                  </option>
-                ))}
-                <option value="All Zones">All Zones</option>
-              </select>
-              <input
-                type="text"
-                value={volPhone}
-                onChange={(e) => setVolPhone(e.target.value)}
-                placeholder="Phone (+91...)"
-                className="input-field text-xs py-1.5"
-              />
-              <select
-                value={volAvailability}
-                onChange={(e) => setVolAvailability(e.target.value as Volunteer['availability'])}
-                className="input-field text-xs py-1.5"
-              >
-                <option value="available">Available</option>
-                <option value="busy">Busy</option>
-                <option value="off_duty">Off Duty</option>
-              </select>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setShowAddVolunteer(false)} className="btn-secondary text-xs py-1 px-3">
-                Cancel
-              </button>
-              <button type="submit" className="btn-primary text-xs py-1 px-3">
-                Save Volunteer
-              </button>
-            </div>
-          </form>
-        )}
-
-        {/* Volunteer Directory Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {filteredVolunteers.map((vol) => {
-            const availInfo = AVAILABILITY_STYLES[vol.availability];
-            const assignedCount = projectTasks.filter(
-              (t) => t.assignedPersonId === vol.id && t.status !== 'completed'
-            ).length;
-
-            return (
-              <div
-                key={vol.id}
-                className="rounded-xl p-3.5 space-y-2.5"
-                style={{
-                  background: 'var(--bg-surface-1)',
-                  border: '1px solid var(--border-subtle)',
-                }}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-semibold text-white">{vol.name}</div>
-                    <div className="text-[11px] text-zinc-400">{vol.role}</div>
-                  </div>
-                  <span className={`badge ${availInfo.badge}`} style={{ fontSize: '10px' }}>
-                    <span className="status-dot" style={{ background: availInfo.dot }} />
-                    {availInfo.label}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 text-[11px]">
-                  <div>
-                    <label className="text-[9px] uppercase text-zinc-500 block mb-0.5">Team</label>
-                    <select
-                      value={vol.team}
-                      onChange={(e) =>
-                        activeProject && updateVolunteer(activeProject.id, { ...vol, team: e.target.value })
-                      }
-                      className="input-field py-1 px-2 text-[11px]"
-                    >
-                      {uniqueTeams.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-[9px] uppercase text-zinc-500 block mb-0.5">Availability</label>
-                    <select
-                      value={vol.availability}
-                      onChange={(e) =>
-                        activeProject &&
-                        updateVolunteer(activeProject.id, {
-                          ...vol,
-                          availability: e.target.value as Volunteer['availability'],
-                        })
-                      }
-                      className="input-field py-1 px-2 text-[11px]"
-                    >
-                      <option value="available">Available</option>
-                      <option value="busy">Busy</option>
-                      <option value="off_duty">Off Duty</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between text-[10px] text-zinc-400 pt-1 border-t border-zinc-800/70">
-                  <span className="flex items-center gap-1 truncate">
-                    <MapPin className="h-3 w-3 text-emerald-400 shrink-0" />
-                    {vol.assignedHall}
-                  </span>
-                  <span className="font-mono shrink-0">{assignedCount} active tasks</span>
-                </div>
-              </div>
-            );
-          })}
+            New Task
+          </Button>
         </div>
       </div>
 
-      {/* Create Task Form */}
-      {showAddTask && (
-        <form
-          onSubmit={handleCreateTask}
-          className="rounded-xl p-4 space-y-3"
-          style={{ background: 'var(--bg-surface-1)', border: '1px solid var(--border-strong)' }}
-        >
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold text-white">Create &amp; Assign Operations Task</h3>
-            <button type="button" onClick={() => setShowAddTask(false)} className="text-zinc-400 hover:text-white">
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            <div className="sm:col-span-2">
-              <label className="text-[10px] uppercase text-zinc-500 block mb-1">Task Title *</label>
-              <input
-                type="text"
-                required
-                value={taskTitle}
-                onChange={(e) => setTaskTitle(e.target.value)}
-                placeholder="e.g. Swap Hall B HDMI 2.1 matrix splitter"
-                className="input-field text-xs py-1.5"
-              />
-            </div>
-            <div>
-              <label className="text-[10px] uppercase text-zinc-500 block mb-1">Priority</label>
-              <select
-                value={taskPriority}
-                onChange={(e) => setTaskPriority(e.target.value as TaskPriority)}
-                className="input-field text-xs py-1.5"
-              >
-                <option value="critical">Critical</option>
-                <option value="high">High</option>
-                <option value="medium">Medium</option>
-                <option value="low">Low</option>
-              </select>
-            </div>
-            <div className="sm:col-span-2 lg:col-span-3">
-              <label className="text-[10px] uppercase text-zinc-500 block mb-1">Description</label>
-              <input
-                type="text"
-                value={taskDesc}
-                onChange={(e) => setTaskDesc(e.target.value)}
-                placeholder="Actionable instructions and hall requirements..."
-                className="input-field text-xs py-1.5"
-              />
-            </div>
-            <div>
-              <label className="text-[10px] uppercase text-zinc-500 block mb-1">Assign Person</label>
-              <select
-                value={taskPersonId}
-                onChange={(e) => {
-                  setTaskPersonId(e.target.value);
-                  const v = volunteers.find((item) => item.id === e.target.value);
-                  if (v) {
-                    setTaskTeam(v.team);
-                    setTaskHall(v.assignedHall);
-                  }
-                }}
-                className="input-field text-xs py-1.5"
-              >
-                <option value="">Unassigned (Team Pool)</option>
-                {volunteers.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name} ({v.team} • {v.availability})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="text-[10px] uppercase text-zinc-500 block mb-1">Team</label>
-              <select
-                value={taskTeam}
-                onChange={(e) => setTaskTeam(e.target.value)}
-                className="input-field text-xs py-1.5"
-              >
-                {uniqueTeams.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="text-[10px] uppercase text-zinc-500 block mb-1">Hall / Zone</label>
-              <select
-                value={taskHall}
-                onChange={(e) => setTaskHall(e.target.value)}
-                className="input-field text-xs py-1.5"
-              >
-                <option value="">General Venue</option>
-                {uniqueHalls.map((h) => (
-                  <option key={h} value={h}>
-                    {h}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="text-[10px] uppercase text-zinc-500 block mb-1">Due Date / Time</label>
-              <input
-                type="text"
-                value={taskDueDate}
-                onChange={(e) => setTaskDueDate(e.target.value)}
-                placeholder="e.g. Day 1 • 02:00 PM"
-                className="input-field text-xs py-1.5"
-              />
-            </div>
-            <div>
-              <label className="text-[10px] uppercase text-zinc-500 block mb-1">Coordinating Agent</label>
-              <select
-                value={taskAgentId}
-                onChange={(e) => setTaskAgentId(e.target.value)}
-                className="input-field text-xs py-1.5"
-              >
-                {agents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.avatar} {a.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="flex items-center gap-2 pt-4">
-              <input
-                id="vol-task-approval"
-                type="checkbox"
-                checked={taskRequiresApproval}
-                onChange={(e) => setTaskRequiresApproval(e.target.checked)}
-                className="accent-emerald-500"
-              />
-              <label htmlFor="vol-task-approval" className="text-xs text-zinc-300 cursor-pointer">
-                Require supervisor approval
-              </label>
-            </div>
-          </div>
+      {/* Search + 7 Filters */}
+      <SearchFilterBar
+        searchValue={taskSearch}
+        onSearchChange={setTaskSearch}
+        placeholder="Search task title, description, assignee, hall..."
+        ariaLabel="Search tasks"
+        resultCount={filteredTasks.length}
+        onClear={clearAllFilters}
+        filters={
+          <>
+            <Select
+              aria-label="Filter by Event"
+              value={filterEventId}
+              onChange={(e) => setFilterEventOverride(e.target.value)}
+              containerClassName="w-40"
+            >
+              <option value="all">All Events</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
+                </option>
+              ))}
+            </Select>
 
-          {projectTasks.length > 0 && (
-            <div className="space-y-1.5">
-              <label className="text-[10px] uppercase text-zinc-500 block">
-                Prerequisite Dependencies (optional)
-              </label>
-              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-                {projectTasks.slice(0, 12).map((pt) => {
-                  const selected = taskDependsOn.includes(pt.id);
-                  return (
-                    <button
-                      key={pt.id}
-                      type="button"
-                      onClick={() => toggleDependencySelection(pt.id)}
-                      className="text-[10px] px-2 py-1 rounded border transition-colors"
-                      style={{
-                        background: selected ? 'var(--accent-subtle)' : 'var(--bg-surface-0)',
-                        borderColor: selected ? 'var(--accent-border)' : 'var(--border-subtle)',
-                        color: selected ? 'var(--accent)' : 'var(--text-secondary)',
-                      }}
-                    >
-                      {selected ? '✓ ' : ''}
-                      {pt.title.slice(0, 42)}
-                    </button>
-                  );
-                })}
-              </div>
+            <Select
+              aria-label="Filter by Priority"
+              value={filterPriority}
+              onChange={(e) => setFilterPriority(e.target.value as 'all' | TaskPriority)}
+              containerClassName="w-32"
+            >
+              <option value="all">All Priorities</option>
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </Select>
+
+            <Select
+              aria-label="Filter by Status"
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value as 'all' | TaskStatus)}
+              containerClassName="w-36"
+            >
+              <option value="all">All Statuses</option>
+              <option value="backlog">Queued</option>
+              <option value="in_progress">In Progress</option>
+              <option value="awaiting_approval">Awaiting Approval</option>
+              <option value="completed">Completed</option>
+              <option value="failed">Failed / Rejected</option>
+            </Select>
+
+            <Select
+              aria-label="Filter by Assignee"
+              value={filterPerson}
+              onChange={(e) => setFilterPerson(e.target.value)}
+              containerClassName="w-36"
+            >
+              <option value="all">All Assignees</option>
+              <option value="unassigned">Unassigned</option>
+              {scopedVolunteers.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </Select>
+
+            <Select
+              aria-label="Filter by Team"
+              value={filterTeam}
+              onChange={(e) => setFilterTeam(e.target.value)}
+              containerClassName="w-32"
+            >
+              <option value="all">All Teams</option>
+              {uniqueTeams.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </Select>
+
+            <Select
+              aria-label="Filter by Hall"
+              value={filterHall}
+              onChange={(e) => setFilterHall(e.target.value)}
+              containerClassName="w-36"
+            >
+              <option value="all">All Halls</option>
+              {uniqueHalls.map((h) => (
+                <option key={h} value={h}>
+                  {h}
+                </option>
+              ))}
+            </Select>
+
+            <Select
+              aria-label="Filter by Due Date"
+              value={filterDueDate}
+              onChange={(e) =>
+                setFilterDueDate(e.target.value as 'all' | 'overdue' | 'has_due' | 'no_due')
+              }
+              containerClassName="w-36"
+            >
+              <option value="all">All Due Dates</option>
+              <option value="overdue">Overdue Only</option>
+              <option value="has_due">Has Due Date</option>
+              <option value="no_due">No Due Date</option>
+            </Select>
+          </>
+        }
+      />
+
+      {/* Empty State */}
+      {filteredTasks.length === 0 ? (
+        <EmptyState
+          title="No tasks match current filters"
+          description="Try resetting one of your filters or create a new task."
+          action={
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={clearAllFilters}>
+                Reset Filters
+              </Button>
+              <Button variant="primary" size="sm" onClick={openAddTaskDialog}>
+                New Task
+              </Button>
             </div>
-          )}
-
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setShowAddTask(false)} className="btn-secondary text-xs py-1 px-3">
-              Cancel
-            </button>
-            <button type="submit" className="btn-primary text-xs py-1 px-3">
-              Create Task
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Task Board with 5 Required Filters: Team, Person, Hall, Priority, Status */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-            <ListChecks className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-            <span>Task Assignment &amp; Completion Verification ({filteredTasks.length})</span>
-          </h2>
-        </div>
-
-        {/* 5-Filter Toolbar */}
-        <div
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2 p-3 rounded-lg"
-          style={{ background: 'var(--bg-surface-1)', border: '1px solid var(--border-subtle)' }}
-        >
-          <div className="relative">
-            <Search className="h-3.5 w-3.5 text-zinc-500 absolute left-2.5 top-2.5" />
-            <input
-              type="text"
-              value={taskSearch}
-              onChange={(e) => setTaskSearch(e.target.value)}
-              placeholder="Search tasks..."
-              className="input-field pl-8 py-1.5 text-xs"
-            />
-          </div>
-
-          <select
-            value={filterTeam}
-            onChange={(e) => setFilterTeam(e.target.value)}
-            className="input-field py-1.5 px-2 text-xs"
-            aria-label="Filter by Team"
-          >
-            <option value="all">All Teams</option>
-            {uniqueTeams.map((t) => (
-              <option key={t} value={t}>
-                Team: {t}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={filterPerson}
-            onChange={(e) => setFilterPerson(e.target.value)}
-            className="input-field py-1.5 px-2 text-xs"
-            aria-label="Filter by Person"
-          >
-            <option value="all">All People</option>
-            {volunteers.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.name}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={filterHall}
-            onChange={(e) => setFilterHall(e.target.value)}
-            className="input-field py-1.5 px-2 text-xs"
-            aria-label="Filter by Hall"
-          >
-            <option value="all">All Halls</option>
-            {uniqueHalls.map((h) => (
-              <option key={h} value={h}>
-                {h}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={filterPriority}
-            onChange={(e) => setFilterPriority(e.target.value as 'all' | TaskPriority)}
-            className="input-field py-1.5 px-2 text-xs"
-            aria-label="Filter by Priority"
-          >
-            <option value="all">All Priorities</option>
-            <option value="critical">Critical</option>
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
-          </select>
-
-          <select
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value as 'all' | TaskStatus)}
-            className="input-field py-1.5 px-2 text-xs"
-            aria-label="Filter by Status"
-          >
-            <option value="all">All Statuses</option>
-            <option value="backlog">Queued</option>
-            <option value="in_progress">In Progress</option>
-            <option value="awaiting_approval">Awaiting Approval</option>
-            <option value="completed">Completed</option>
-            <option value="failed">Failed / Rejected</option>
-          </select>
-        </div>
-
-        {/* Task List */}
-        <div className="space-y-2.5">
-          {filteredTasks.length === 0 ? (
-            <div className="surface-1 rounded-xl p-8 text-center text-xs text-zinc-400">
-              No tasks match the selected Team, Person, Hall, Priority, or Status filters.
-            </div>
-          ) : (
-            filteredTasks.map((task) => {
+          }
+        />
+      ) : viewMode === 'list' ? (
+        /* Default List View (Table) */
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Task</TableHead>
+              <TableHead>Priority</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Hall / Team</TableHead>
+              <TableHead>Assignee</TableHead>
+              <TableHead>Due Date</TableHead>
+              <TableHead align="right">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {filteredTasks.map((task) => {
               const depTasks = (task.dependsOn || [])
                 .map((id) => tasks.find((t) => t.id === id))
                 .filter((d): d is Task => Boolean(d));
               const hasBlockedDep = depTasks.some(
                 (d) => d.status !== 'completed' && d.lifecycleState !== 'succeeded'
               );
+              const overdue = isTaskOverdue(task);
+              const statusMeta = TASK_STATUS_META[task.status];
+              const taskProjVolunteers =
+                projects.find((p) => p.id === task.projectId)?.volunteers || scopedVolunteers;
 
               return (
-                <div
-                  key={task.id}
-                  className="rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
-                  style={{
-                    background: 'var(--bg-surface-1)',
-                    border: `1px solid ${
-                      task.completionVerified
-                        ? 'rgba(52, 211, 153, 0.3)'
-                        : task.status === 'awaiting_approval'
-                        ? 'rgba(245, 158, 11, 0.3)'
-                        : 'var(--border-subtle)'
-                    }`,
-                  }}
-                >
-                  <div className="space-y-1.5 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`badge ${
-                          task.priority === 'critical'
-                            ? 'badge-error'
-                            : task.priority === 'high'
-                            ? 'badge-warning'
-                            : 'badge-neutral'
-                        } uppercase`}
-                        style={{ fontSize: '9px' }}
-                      >
-                        {task.priority}
-                      </span>
-                      {task.assignedTeam && (
-                        <span className="badge badge-neutral" style={{ fontSize: '10px' }}>
-                          {task.assignedTeam}
+                <TableRow key={task.id}>
+                  <TableCell className="max-w-[300px]">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className="text-[13px] font-semibold leading-snug"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {task.title}
                         </span>
-                      )}
-                      {task.hall && (
-                        <span className="badge badge-neutral flex items-center gap-1" style={{ fontSize: '10px' }}>
-                          <MapPin className="h-2.5 w-2.5 text-emerald-400" />
-                          {task.hall}
-                        </span>
-                      )}
-                      {task.dueDate && (
-                        <span className="badge badge-neutral flex items-center gap-1" style={{ fontSize: '10px' }}>
-                          <Clock className="h-2.5 w-2.5 text-amber-400" />
-                          Due: {task.dueDate}
-                        </span>
-                      )}
-                      {task.completionVerified && (
-                        <span className="badge badge-accent flex items-center gap-1" style={{ fontSize: '10px' }}>
-                          <ShieldCheck className="h-3 w-3" />
-                          Verified {task.verifiedBy ? `by ${task.verifiedBy}` : ''}
-                        </span>
-                      )}
-                    </div>
-
-                    <h4 className="text-xs font-semibold text-white">{task.title}</h4>
-                    <p className="text-[11px] text-zinc-400">{task.description}</p>
-
-                    {depTasks.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                        <span className="text-[10px] text-zinc-500 flex items-center gap-1">
-                          <Link2 className="h-3 w-3" /> Depends on:
-                        </span>
-                        {depTasks.map((dep) => {
-                          const depDone = dep.status === 'completed';
-                          return (
-                            <span
-                              key={dep.id}
-                              className={`badge ${depDone ? 'badge-accent' : 'badge-warning'}`}
-                              style={{ fontSize: '9px' }}
-                            >
-                              {depDone ? '✓' : '⏳'} {dep.title.slice(0, 34)}
-                            </span>
-                          );
-                        })}
-                        {hasBlockedDep && (
-                          <span className="text-[10px] text-amber-400 font-medium">
-                            (Blocked until prerequisites finish)
-                          </span>
+                        {task.completionVerified && (
+                          <Badge variant="success" size="sm">
+                            <ShieldCheck className="h-3 w-3" />
+                            <span>Verified</span>
+                          </Badge>
                         )}
                       </div>
-                    )}
-                  </div>
+                      <p
+                        className="text-xs line-clamp-1"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {task.description}
+                      </p>
+                      {depTasks.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                          <Link2 className="h-3 w-3" style={{ color: 'var(--text-tertiary)' }} />
+                          {depTasks.map((dep) => {
+                            const depDone = dep.status === 'completed';
+                            return (
+                              <Badge
+                                key={dep.id}
+                                variant={depDone ? 'success' : 'warning'}
+                                size="sm"
+                              >
+                                {depDone ? 'Done' : 'Blocked'}: {dep.title.slice(0, 28)}
+                              </Badge>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </TableCell>
 
-                  {/* Controls */}
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <select
+                  <TableCell>
+                    <Badge variant={PRIORITY_BADGE[task.priority]} size="sm" className="uppercase">
+                      {task.priority}
+                    </Badge>
+                  </TableCell>
+
+                  <TableCell>
+                    <div className="flex flex-col gap-1.5 min-w-[145px]">
+                      <StatusIndicator status={statusMeta.tone} label={statusMeta.label} />
+                      <Select
+                        aria-label={`Update status for ${task.title}`}
+                        value={task.status}
+                        onChange={(e) => {
+                          const next = e.target.value as TaskStatus;
+                          updateTaskStatus(task.id, next);
+                          toast({
+                            title: 'Status updated',
+                            description: `${task.title} → ${TASK_STATUS_META[next].label}`,
+                          });
+                        }}
+                        className="h-7 text-[11px]"
+                      >
+                        <option value="backlog">Queued</option>
+                        <option value="in_progress">In Progress</option>
+                        <option value="awaiting_approval">Awaiting Approval</option>
+                        <option value="completed">Completed</option>
+                        <option value="failed">Failed / Rejected</option>
+                      </Select>
+                    </div>
+                  </TableCell>
+
+                  <TableCell>
+                    <div className="space-y-0.5 text-xs">
+                      {task.hall && (
+                        <div
+                          className="flex items-center gap-1 font-medium"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          <MapPin
+                            className="h-3 w-3 flex-shrink-0"
+                            style={{ color: 'var(--accent)' }}
+                          />
+                          <span className="truncate max-w-[140px]">{task.hall}</span>
+                        </div>
+                      )}
+                      {task.assignedTeam && (
+                        <div style={{ color: 'var(--text-secondary)' }}>{task.assignedTeam}</div>
+                      )}
+                      {filterEventId === 'all' && (
+                        <div
+                          className="text-[11px] truncate max-w-[150px]"
+                          style={{ color: 'var(--text-tertiary)' }}
+                        >
+                          {task.projectTitle}
+                        </div>
+                      )}
+                    </div>
+                  </TableCell>
+
+                  <TableCell>
+                    <Select
+                      aria-label={`Assign person for ${task.title}`}
                       value={task.assignedPersonId || ''}
                       onChange={(e) => handleReassignTaskPerson(task, e.target.value)}
-                      className="input-field py-1 px-2 text-[11px] w-auto"
-                      title="Assign volunteer"
+                      className="h-8 text-xs min-w-[145px]"
                     >
-                      <option value="">Assign Volunteer…</option>
-                      {volunteers.map((v) => (
+                      <option value="">Unassigned</option>
+                      {taskProjVolunteers.map((v) => (
                         <option key={v.id} value={v.id}>
                           {v.name} ({v.team})
                         </option>
                       ))}
-                    </select>
+                    </Select>
+                  </TableCell>
 
-                    <select
-                      value={task.status}
-                      onChange={(e) => updateTaskStatus(task.id, e.target.value as TaskStatus)}
-                      className="input-field py-1 px-2 text-[11px] w-auto"
-                      title="Update task status"
-                    >
-                      <option value="backlog">Queued</option>
-                      <option value="in_progress">In Progress</option>
-                      <option value="awaiting_approval">Awaiting Approval</option>
-                      <option value="completed">Completed</option>
-                      <option value="failed">Failed / Rejected</option>
-                    </select>
+                  <TableCell>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {task.dueDate ? (
+                        <span
+                          className="inline-flex items-center gap-1 text-xs font-mono"
+                          style={{
+                            color: overdue ? 'var(--status-danger)' : 'var(--text-secondary)',
+                          }}
+                        >
+                          <Clock className="h-3 w-3 flex-shrink-0" />
+                          <span>{task.dueDate}</span>
+                        </span>
+                      ) : (
+                        <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
+                          —
+                        </span>
+                      )}
+                      {overdue && (
+                        <Badge variant="danger" size="sm">
+                          Overdue
+                        </Badge>
+                      )}
+                    </div>
+                  </TableCell>
 
-                    {task.status === 'awaiting_approval' && (
-                      <button
-                        type="button"
-                        onClick={() => onReviewApproval(task)}
-                        className="btn-secondary text-[11px] py-1 px-2.5 text-amber-300 border-amber-500/30"
+                  <TableCell align="right">
+                    <div className="flex items-center justify-end gap-1.5">
+                      {task.status === 'awaiting_approval' && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => onReviewApproval(task)}
+                          leftIcon={<ShieldAlert className="h-3.5 w-3.5" />}
+                        >
+                          Review
+                        </Button>
+                      )}
+
+                      {!task.completionVerified && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={hasBlockedDep}
+                          onClick={() => {
+                            verifyTaskCompletion(task.id, 'Event Director');
+                            toast({
+                              title: 'Task verified',
+                              description: `"${task.title}" marked completed and verified.`,
+                              variant: 'success',
+                            });
+                          }}
+                          leftIcon={<CheckCircle2 className="h-3.5 w-3.5" />}
+                          title={
+                            hasBlockedDep
+                              ? 'Complete prerequisite dependencies first'
+                              : 'Mark completed & verify sign-off'
+                          }
+                        >
+                          Verify
+                        </Button>
+                      )}
+
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => onInspectExecution(task)}
                       >
-                        <ShieldAlert className="h-3 w-3" />
-                        <span>Review</span>
-                      </button>
-                    )}
-
-                    {!task.completionVerified && (
-                      <button
-                        type="button"
-                        disabled={hasBlockedDep}
-                        onClick={() => verifyTaskCompletion(task.id, 'Event Director')}
-                        className="btn-primary text-[11px] py-1 px-2.5"
-                        title={
-                          hasBlockedDep
-                            ? 'Complete prerequisite dependencies first'
-                            : 'Mark completed & verify sign-off'
-                        }
-                      >
-                        <CheckCircle2 className="h-3 w-3" />
-                        <span>Verify Done</span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => onInspectExecution(task)}
-                      className="btn-ghost text-[11px] py-1 px-2"
-                    >
-                      Logs
-                    </button>
-                  </div>
-                </div>
+                        Logs
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
               );
-            })
-          )}
+            })}
+          </TableBody>
+        </Table>
+      ) : (
+        /* Optional Kanban View */
+        <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-3.5 items-start">
+          {kanbanColumns.map((col) => {
+            const colTasks = filteredTasks.filter((t) => t.status === col.id);
+            const isApprovalCol = col.id === 'awaiting_approval';
+
+            return (
+              <div
+                key={col.id}
+                className="flex flex-col rounded-[12px] p-3 min-h-[420px]"
+                style={{
+                  background: isApprovalCol ? 'var(--status-warning-bg)' : 'var(--bg-surface-0)',
+                  border: `1px solid ${
+                    isApprovalCol ? 'var(--status-warning-border)' : 'var(--border-default)'
+                  }`,
+                }}
+              >
+                <div
+                  className="flex items-center justify-between pb-2.5 mb-2.5"
+                  style={{ borderBottom: '1px solid var(--border-subtle)' }}
+                >
+                  <StatusIndicator
+                    status={TASK_STATUS_META[col.id].tone}
+                    label={col.label}
+                  />
+                  <Badge
+                    variant={isApprovalCol && colTasks.length > 0 ? 'warning' : 'neutral'}
+                    size="sm"
+                  >
+                    {colTasks.length}
+                  </Badge>
+                </div>
+
+                <div className="space-y-2.5 flex-1 overflow-y-auto max-h-[600px] pr-0.5">
+                  {colTasks.length === 0 ? (
+                    <div
+                      className="py-10 text-center text-xs"
+                      style={{ color: 'var(--text-tertiary)' }}
+                    >
+                      No tasks in this lane
+                    </div>
+                  ) : (
+                    colTasks.map((task) => (
+                      <TaskItemCard
+                        key={task.id}
+                        task={task}
+                        onReviewApproval={onReviewApproval}
+                        onInspectExecution={onInspectExecution}
+                      />
+                    ))
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
-      </div>
+      )}
+
+      {/* Create Task Dialog */}
+      <Dialog
+        open={showAddTask}
+        onClose={() => setShowAddTask(false)}
+        title="Create & Assign Operational Task"
+        description="Assign an action to a team, volunteer, hall, and optional prerequisite dependencies."
+        size="lg"
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setShowAddTask(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="create-board-task-form" variant="primary" size="sm">
+              Create Task
+            </Button>
+          </>
+        }
+      >
+        <form id="create-board-task-form" onSubmit={handleCreateTask} className="space-y-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="sm:col-span-2">
+              <Input
+                label="Task Title"
+                required
+                value={taskTitle}
+                onChange={(e) => setTaskTitle(e.target.value)}
+                placeholder="e.g. Swap Hall B HDMI 2.1 matrix splitter"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <Textarea
+                label="Instructions"
+                rows={2}
+                value={taskDesc}
+                onChange={(e) => setTaskDesc(e.target.value)}
+                placeholder="Actionable instructions and hall requirements..."
+              />
+            </div>
+
+            <Select
+              label="Event"
+              value={taskProjectId}
+              onChange={(e) => {
+                setTaskProjectId(e.target.value);
+                setTaskPersonId('');
+                setTaskHall('');
+              }}
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
+                </option>
+              ))}
+            </Select>
+
+            <Select
+              label="Priority"
+              value={taskPriority}
+              onChange={(e) => setTaskPriority(e.target.value as TaskPriority)}
+            >
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </Select>
+
+            <Select
+              label="Assign Person"
+              value={taskPersonId}
+              onChange={(e) => {
+                setTaskPersonId(e.target.value);
+                const v = formVolunteers.find((item) => item.id === e.target.value);
+                if (v) {
+                  setTaskTeam(v.team);
+                  setTaskHall(v.assignedHall);
+                }
+              }}
+            >
+              <option value="">Unassigned (Team Pool)</option>
+              {formVolunteers.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name} ({v.team} • {v.availability})
+                </option>
+              ))}
+            </Select>
+
+            <Select
+              label="Team"
+              value={taskTeam}
+              onChange={(e) => setTaskTeam(e.target.value)}
+            >
+              {uniqueTeams.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </Select>
+
+            <Select
+              label="Hall / Zone"
+              value={taskHall}
+              onChange={(e) => setTaskHall(e.target.value)}
+            >
+              <option value="">General Venue</option>
+              {formHalls.map((h) => (
+                <option key={h.id} value={h.name}>
+                  {h.name}
+                </option>
+              ))}
+            </Select>
+
+            <Input
+              label="Due Date / Time"
+              value={taskDueDate}
+              onChange={(e) => setTaskDueDate(e.target.value)}
+              placeholder="e.g. 2026-12-27 14:00 or Day 1 • 02:00 PM"
+            />
+
+            <Select
+              label="Coordinating Agent"
+              value={taskAgentId}
+              onChange={(e) => setTaskAgentId(e.target.value)}
+            >
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.avatar} {a.name}
+                </option>
+              ))}
+            </Select>
+
+            <div className="flex items-center gap-2 pt-5">
+              <input
+                id="vol-task-approval"
+                type="checkbox"
+                checked={taskRequiresApproval}
+                onChange={(e) => setTaskRequiresApproval(e.target.checked)}
+                className="h-4 w-4 rounded"
+              />
+              <label
+                htmlFor="vol-task-approval"
+                className="text-xs cursor-pointer font-medium"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                Require supervisor approval gate
+              </label>
+            </div>
+          </div>
+
+          {scopedTasks.length > 0 && (
+            <Card padding="sm" className="space-y-2">
+              <div
+                className="text-[11px] font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--text-tertiary)' }}
+              >
+                Prerequisite Dependencies (optional)
+              </div>
+              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                {scopedTasks.slice(0, 12).map((pt) => {
+                  const selected = taskDependsOn.includes(pt.id);
+                  return (
+                    <button
+                      key={pt.id}
+                      type="button"
+                      onClick={() => toggleDependencySelection(pt.id)}
+                      className="text-[11px] px-2.5 py-1 rounded-[6px] transition-default cursor-pointer"
+                      style={{
+                        background: selected ? 'var(--accent-subtle)' : 'var(--bg-surface-0)',
+                        border: `1px solid ${
+                          selected ? 'var(--accent-border)' : 'var(--border-subtle)'
+                        }`,
+                        color: selected ? 'var(--accent)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {selected ? 'Selected: ' : ''}
+                      {pt.title.slice(0, 38)}
+                    </button>
+                  );
+                })}
+              </div>
+            </Card>
+          )}
+        </form>
+      </Dialog>
     </div>
   );
 }

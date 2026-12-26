@@ -5,12 +5,20 @@ import { Project, IndicLanguageCode } from '@/lib/types';
 import { useEchoFrame } from '@/lib/store';
 import { speechService } from '@/lib/speech-service';
 import {
-  X,
-  Megaphone,
+  Badge,
+  Button,
+  Dialog,
+  Input,
+  Select,
+  Textarea,
+  useToast,
+} from '@/components/ui';
+import {
   CheckCircle2,
+  Megaphone,
   Radio,
-  Volume2,
   Square,
+  Volume2,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -38,6 +46,7 @@ export function VoiceCampaignModal({ project, onClose }: VoiceCampaignModalProps
     addActivityLog,
   } = useEchoFrame();
 
+  const { toast } = useToast();
   const isEvent = project.type === 'event';
   const defaultAgent =
     agents.find((a) => a.role === (isEvent ? 'speaker_coordination' : 'guest_coordination')) ||
@@ -211,10 +220,16 @@ export function VoiceCampaignModal({ project, onClose }: VoiceCampaignModalProps
     });
 
     try {
-      confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } });
+      confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
     } catch {
       // ignore
     }
+
+    toast({
+      title: 'Briefing batch queued',
+      description: `${total} briefing task(s) prepared in ${language}.`,
+      variant: 'success',
+    });
 
     setDispatchResult({
       current: total,
@@ -256,269 +271,205 @@ export function VoiceCampaignModal({ project, onClose }: VoiceCampaignModalProps
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)' }}
-    >
-      <div
-        className="relative w-full max-w-xl rounded-xl p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200"
-        style={{
-          background: 'var(--bg-surface-1)',
-          border: '1px solid var(--border-strong)',
-        }}
-      >
-        {/* Close Button */}
-        <button
-          onClick={onClose}
-          className="absolute top-4 right-4 text-zinc-400 hover:text-white transition-colors"
-          title="Close dialog"
-        >
-          <X className="h-4 w-4" />
-        </button>
-
-        {/* Modal Header */}
-        <div
-          className="flex items-center gap-3 pb-4"
-          style={{ borderBottom: '1px solid var(--border-subtle)' }}
-        >
-          <div
-            className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg"
-            style={{
-              background: 'var(--accent-subtle)',
-              color: 'var(--accent)',
-              border: '1px solid var(--accent-border)',
-            }}
-          >
-            <Megaphone className="h-5 w-5" />
-          </div>
-
-          <div className="pr-6">
-            <div className="flex items-center gap-2">
-              <span className="badge badge-accent uppercase font-mono" style={{ fontSize: '9px' }}>
-                Speaker &amp; Attendee Briefing Dispatcher
-              </span>
-              <span className="text-caption font-mono text-zinc-500">• Sarvam AI</span>
-            </div>
-            <h2 className="mt-1 text-subheading" style={{ fontSize: '1.05rem', fontWeight: 600 }}>
-              {project.title}
-            </h2>
-          </div>
-        </div>
-
-        {!dispatchResult ? (
-          <div className="mt-4 space-y-3.5">
-            <div>
-              <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                Briefing Batch Title
-              </label>
-              <input
-                type="text"
-                value={briefingTitle}
-                onChange={(e) => setBriefingTitle(e.target.value)}
-                className="input-field w-full text-xs"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Coordinating Agent
-                </label>
-                <select
-                  value={selectedAgentId}
-                  onChange={(e) => setSelectedAgentId(e.target.value)}
-                  className="input-field w-full text-xs"
-                >
-                  {agents.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.avatar} {a.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Sarvam TTS Language
-                </label>
-                <select
-                  value={language}
-                  onChange={(e) => setLanguage(e.target.value as IndicLanguageCode)}
-                  className="input-field w-full text-xs"
-                >
-                  {LANGUAGE_OPTIONS.map((lang) => (
-                    <option key={lang.code} value={lang.code}>
-                      {lang.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Target Group
-                </label>
-                <select
-                  value={audienceType}
-                  onChange={(e) =>
-                    setAudienceType(
-                      e.target.value as 'speakers_pending' | 'speakers_all' | 'attendees'
-                    )
-                  }
-                  className="input-field w-full text-xs"
-                >
-                  <option value="speakers_pending">
-                    {isEvent ? 'Pending/Delayed Speakers' : 'Pending Guests'}
-                  </option>
-                  <option value="speakers_all">
-                    {isEvent ? `All Speakers (${speakersOrGuests.length})` : `All Guests (${speakersOrGuests.length})`}
-                  </option>
-                  {isEvent && (
-                    <option value="attendees">
-                      Registered Attendees ({attendees.length})
-                    </option>
-                  )}
-                </select>
-              </div>
-            </div>
-
-            {/* Script Template */}
-            <div>
-              <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                Briefing Script Template
-              </label>
-              <textarea
-                rows={3}
-                value={scriptTemplate}
-                onChange={(e) => setScriptTemplate(e.target.value)}
-                className="input-field w-full font-mono text-xs leading-relaxed resize-none"
-              />
-              <span className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
-                Variables: {'{name}'}, {'{agent}'}, {'{stage}'} are dynamically populated per recipient.
-              </span>
-            </div>
-
-            {isEvent && (
-              <label
-                className="flex items-center gap-2 cursor-pointer rounded-lg p-2.5 text-xs"
-                style={{
-                  background: 'var(--bg-surface-0)',
-                  border: '1px solid var(--border-subtle)',
-                  color: 'var(--text-secondary)',
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={stageAnnouncementToo}
-                  onChange={(e) => setStageAnnouncementToo(e.target.checked)}
-                  className="accent-emerald-500 rounded"
-                />
-                <span>Also stage a draft Stage Host PA announcement for approval</span>
-              </label>
-            )}
-
-            {/* Launch Button */}
-            <div
-              className="pt-3 flex justify-end gap-2"
-              style={{ borderTop: '1px solid var(--border-subtle)' }}
+    <Dialog
+      open
+      onClose={onClose}
+      size="lg"
+      title={project.title}
+      description="Speaker & Attendee Briefing Dispatcher powered by Sarvam AI."
+      footer={
+        !dispatchResult ? (
+          <>
+            <Button variant="secondary" size="sm" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={isDispatching}
+              leftIcon={<Megaphone className="h-3.5 w-3.5" />}
+              onClick={handleDispatchBriefings}
             >
-              <button
-                onClick={onClose}
-                className="btn-secondary"
-                style={{ padding: '6px 14px', fontSize: '12px' }}
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleDispatchBriefings}
-                disabled={isDispatching}
-                className="btn-primary flex items-center gap-1.5"
-                style={{ padding: '7px 18px', fontSize: '12px' }}
-              >
-                <Megaphone className="h-3.5 w-3.5" />
-                <span>Generate Sarvam Briefings &amp; Tasks</span>
-              </button>
-            </div>
+              Generate Briefings &amp; Tasks
+            </Button>
+          </>
+        ) : !isDispatching ? (
+          <Button variant="primary" size="sm" onClick={onClose}>
+            Done
+          </Button>
+        ) : null
+      }
+    >
+      {!dispatchResult ? (
+        <div className="space-y-4">
+          <div className="flex items-center gap-2">
+            <Badge variant="accent" size="sm">
+              Briefing Dispatcher
+            </Badge>
+            <span className="text-xs font-mono" style={{ color: 'var(--text-tertiary)' }}>
+              Sarvam AI Bulbul TTS
+            </span>
           </div>
-        ) : (
-          <div className="mt-5 space-y-4 text-center">
-            <div className="flex flex-col items-center justify-center">
-              <div
-                className="flex h-12 w-12 items-center justify-center rounded-full"
-                style={{
-                  background: 'var(--accent-subtle)',
-                  color: 'var(--accent)',
-                  border: '1px solid var(--accent-border)',
-                }}
-              >
-                {isDispatching ? (
-                  <Radio className="h-6 w-6 animate-pulse" />
-                ) : (
-                  <CheckCircle2 className="h-6 w-6" />
-                )}
-              </div>
-              <h3 className="mt-2.5 text-subheading" style={{ fontSize: '1.05rem', fontWeight: 600 }}>
-                {isDispatching ? 'Generating Sarvam Briefings…' : 'Briefings & Tasks Queued!'}
-              </h3>
-              <p className="text-caption mt-0.5" style={{ color: 'var(--text-tertiary)' }}>
-                {dispatchResult.current} of {dispatchResult.total} briefings prepared.
-              </p>
-            </div>
 
-            <div className="progress-bar-track">
-              <div
-                className="progress-bar-fill"
-                style={{ width: `${(dispatchResult.current / dispatchResult.total) * 100}%` }}
-              />
-            </div>
+          <Input
+            label="Briefing Batch Title"
+            value={briefingTitle}
+            onChange={(e) => setBriefingTitle(e.target.value)}
+          />
 
-            {dispatchResult.sampleScript && (
-              <div className="flex justify-center">
-                <button
-                  onClick={handleTogglePreviewAudio}
-                  className="btn-secondary flex items-center gap-1.5 text-xs"
-                  style={{ padding: '6px 14px' }}
-                >
-                  {isPlayingAudio ? (
-                    <Square className="h-3.5 w-3.5 text-amber-400" />
-                  ) : (
-                    <Volume2 className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
-                  )}
-                  <span>{isPlayingAudio ? 'Stop Audio Preview' : 'Play Synthesized Briefing'}</span>
-                </button>
-              </div>
-            )}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <Select
+              label="Coordinating Agent"
+              value={selectedAgentId}
+              onChange={(e) => setSelectedAgentId(e.target.value)}
+            >
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.avatar} {a.name}
+                </option>
+              ))}
+            </Select>
 
-            <div
-              className="rounded-lg p-3 max-h-36 overflow-y-auto text-left font-mono text-[11px] space-y-1"
+            <Select
+              label="Sarvam TTS Language"
+              value={language}
+              onChange={(e) => setLanguage(e.target.value as IndicLanguageCode)}
+            >
+              {LANGUAGE_OPTIONS.map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.label}
+                </option>
+              ))}
+            </Select>
+
+            <Select
+              label="Target Group"
+              value={audienceType}
+              onChange={(e) =>
+                setAudienceType(
+                  e.target.value as 'speakers_pending' | 'speakers_all' | 'attendees'
+                )
+              }
+            >
+              <option value="speakers_pending">
+                {isEvent ? 'Pending/Delayed Speakers' : 'Pending Guests'}
+              </option>
+              <option value="speakers_all">
+                {isEvent
+                  ? `All Speakers (${speakersOrGuests.length})`
+                  : `All Guests (${speakersOrGuests.length})`}
+              </option>
+              {isEvent && (
+                <option value="attendees">
+                  Registered Attendees ({attendees.length})
+                </option>
+              )}
+            </Select>
+          </div>
+
+          <Textarea
+            label="Briefing Script Template"
+            rows={3}
+            value={scriptTemplate}
+            onChange={(e) => setScriptTemplate(e.target.value)}
+            hint="Variables {name}, {agent}, and {stage} are populated per recipient."
+            className="font-mono text-xs"
+          />
+
+          {isEvent && (
+            <label
+              className="flex items-center gap-2.5 cursor-pointer rounded-[8px] p-3 text-xs"
               style={{
                 background: 'var(--bg-surface-0)',
                 border: '1px solid var(--border-subtle)',
                 color: 'var(--text-secondary)',
               }}
             >
-              {dispatchResult.logs.map((log, idx) => (
-                <div key={idx} className="flex items-center gap-2">
-                  <span style={{ color: 'var(--accent)' }}>✓</span>
-                  <span>{log}</span>
-                </div>
-              ))}
+              <input
+                type="checkbox"
+                checked={stageAnnouncementToo}
+                onChange={(e) => setStageAnnouncementToo(e.target.checked)}
+                className="rounded"
+                style={{ accentColor: 'var(--accent)' }}
+              />
+              <span>Also stage a draft Stage &amp; Announcements PA cue for approval</span>
+            </label>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-4 text-center py-2">
+          <div className="flex flex-col items-center justify-center">
+            <div
+              className="flex h-11 w-11 items-center justify-center rounded-[10px]"
+              style={{
+                background: 'var(--accent-subtle)',
+                color: 'var(--accent)',
+                border: '1px solid var(--accent-border)',
+              }}
+            >
+              {isDispatching ? (
+                <Radio className="h-5 w-5 animate-pulse" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+              )}
             </div>
-
-            {!isDispatching && (
-              <div className="pt-2 flex justify-center">
-                <button
-                  onClick={onClose}
-                  className="btn-primary"
-                  style={{ padding: '7px 20px', fontSize: '12px' }}
-                >
-                  Done
-                </button>
-              </div>
-            )}
+            <h3 className="mt-3 text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+              {isDispatching ? 'Generating Sarvam Briefings…' : 'Briefings & Tasks Queued'}
+            </h3>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+              {dispatchResult.current} of {dispatchResult.total} briefings prepared.
+            </p>
           </div>
-        )}
-      </div>
-    </div>
+
+          <div
+            className="h-2 w-full rounded-[6px] overflow-hidden"
+            style={{ background: 'var(--bg-surface-2)' }}
+          >
+            <div
+              className="h-full transition-default"
+              style={{
+                width: `${(dispatchResult.current / Math.max(1, dispatchResult.total)) * 100}%`,
+                background: 'var(--accent)',
+              }}
+            />
+          </div>
+
+          {dispatchResult.sampleScript && (
+            <div className="flex justify-center">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={handleTogglePreviewAudio}
+                leftIcon={
+                  isPlayingAudio ? (
+                    <Square className="h-3.5 w-3.5" style={{ color: 'var(--status-warning)' }} />
+                  ) : (
+                    <Volume2 className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                  )
+                }
+              >
+                {isPlayingAudio ? 'Stop Audio Preview' : 'Play Synthesized Briefing'}
+              </Button>
+            </div>
+          )}
+
+          <div
+            className="rounded-[8px] p-3 max-h-40 overflow-y-auto text-left font-mono text-[11px] space-y-1"
+            style={{
+              background: 'var(--bg-surface-0)',
+              border: '1px solid var(--border-subtle)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            {dispatchResult.logs.map((log, idx) => (
+              <div key={idx} className="flex items-start gap-2">
+                <span style={{ color: 'var(--accent)' }}>✓</span>
+                <span>{log}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </Dialog>
   );
 }

@@ -1,15 +1,29 @@
 export type DomainType = 'event' | 'podcast' | 'shared';
 
+export type EventLifecycleStatus =
+  | 'Upcoming'
+  | 'Preparing'
+  | 'Live'
+  | 'Completed'
+  | 'Archived';
+
 export type EchoFrameTab =
+  | 'overview'
+  | 'events'
+  | 'operations'
+  | 'schedule'
+  | 'attendees'
+  | 'team-vendors'
+  | 'stage-host'
+  | 'voice-inbox'
+  | 'audience-qa'
+  | 'integrations'
+  | 'settings'
   | 'operator'
   | 'dashboard'
-  | 'operations'
-  | 'stage-host'
-  | 'attendees'
-  | 'command'
-  | 'agents'
   | 'projects'
-  | 'settings';
+  | 'command'
+  | 'agents';
 
 export type IndicLanguageCode =
   | 'en-IN'
@@ -214,7 +228,9 @@ export interface Project {
   description: string;
   date: string;
   locationOrPlatform: string;
-  status: 'planning' | 'active' | 'in_progress' | 'completed';
+  status: 'planning' | 'active' | 'in_progress' | 'completed' | 'archived';
+  lifecycleStatus?: EventLifecycleStatus;
+  isDemo?: boolean;
   assignedAgentIds: string[];
   metrics: {
     progressPercent: number;

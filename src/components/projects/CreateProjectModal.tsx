@@ -4,19 +4,21 @@ import React, { useState } from 'react';
 import { ProjectType } from '@/lib/types';
 import { useEchoFrame } from '@/lib/store';
 import {
-  X,
-  Calendar,
-  Headphones,
-  Plus,
-  Sparkles,
-} from 'lucide-react';
+  Button,
+  Dialog,
+  Input,
+  Textarea,
+  useToast,
+} from '@/components/ui';
+import { Calendar, Headphones, Plus } from 'lucide-react';
 
 interface CreateProjectModalProps {
   onClose: () => void;
 }
 
 export function CreateProjectModal({ onClose }: CreateProjectModalProps) {
-  const { createProject, agents } = useEchoFrame();
+  const { createProject, agents, setSelectedProjectId } = useEchoFrame();
+  const { toast } = useToast();
 
   const [type, setType] = useState<ProjectType>('event');
   const [title, setTitle] = useState('');
@@ -33,10 +35,13 @@ export function CreateProjectModal({ onClose }: CreateProjectModalProps) {
       .filter((a) => a.domain === type || a.domain === 'shared')
       .map((a) => a.id);
 
-    const tags = tagInput.split(',').map((t) => t.trim()).filter(Boolean);
+    const tags = tagInput
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
     const defaultHallId = `hall-${Date.now().toString(36)}`;
 
-    createProject({
+    const created = createProject({
       type,
       title: title.trim(),
       description: description.trim(),
@@ -68,7 +73,7 @@ export function CreateProjectModal({ onClose }: CreateProjectModalProps) {
                 email: 'meera@bharatspeech.org',
                 phone: '+91 98100 11223',
                 sessionTitle: 'Real-time Multilingual Voice Orchestration at Scale',
-                timeSlot: 'Day 1 • 10:00 AM',
+                timeSlot: 'Day 1 · 10:00 AM',
                 stage: 'Main Auditorium',
                 status: 'pending',
               },
@@ -108,175 +113,139 @@ export function CreateProjectModal({ onClose }: CreateProjectModalProps) {
           : undefined,
     });
 
+    setSelectedProjectId(created.id);
+    toast({
+      title: 'Workspace initialized',
+      description: `${created.title} has been added to your Events portfolio.`,
+      variant: 'success',
+    });
     onClose();
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)' }}
-    >
-      <div
-        className="relative w-full max-w-lg rounded-xl p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200"
-        style={{
-          background: 'var(--bg-surface-1)',
-          border: '1px solid var(--border-strong)',
-        }}
-      >
-        {/* Close Button */}
-        <button
-          onClick={onClose}
-          className="absolute top-4 right-4 text-zinc-400 hover:text-white transition-colors"
-          title="Close dialog"
-        >
-          <X className="h-4 w-4" />
-        </button>
-
-        {/* Modal Header */}
-        <div className="flex items-center gap-2 mb-1">
-          <Sparkles className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-          <h2 className="text-subheading" style={{ fontSize: '1.1rem', fontWeight: 600 }}>
-            Create Production Workspace
-          </h2>
-        </div>
-        <p className="text-body mb-4">
-          Provision an operational pipeline with halls, agenda items, and a coordinated team of specialized AI agents.
-        </p>
-
-        <form onSubmit={handleCreate} className="space-y-4">
-          {/* Domain Type Selection */}
-          <div className="grid grid-cols-2 gap-3">
-            <div
-              onClick={() => {
-                setType('event');
-                setLocationOrPlatform('Bharat Mandapam, New Delhi');
-              }}
-              className="rounded-lg p-3 border cursor-pointer transition-all flex items-center gap-2.5"
-              style={{
-                background: type === 'event' ? 'var(--accent-subtle)' : 'var(--bg-surface-0)',
-                borderColor: type === 'event' ? 'var(--accent-border)' : 'var(--border-subtle)',
-              }}
-            >
-              <Calendar className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-              <div>
-                <div className="text-xs font-semibold text-white">Conference / Event</div>
-                <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>6 Event Agents</div>
-              </div>
-            </div>
-
-            <div
-              onClick={() => {
-                setType('podcast');
-                setLocationOrPlatform('Spotify, YouTube, Apple Podcasts');
-              }}
-              className="rounded-lg p-3 border cursor-pointer transition-all flex items-center gap-2.5"
-              style={{
-                background: type === 'podcast' ? 'rgba(168, 85, 247, 0.1)' : 'var(--bg-surface-0)',
-                borderColor: type === 'podcast' ? 'rgba(168, 85, 247, 0.3)' : 'var(--border-subtle)',
-              }}
-            >
-              <Headphones className="h-4 w-4 text-purple-400" />
-              <div>
-                <div className="text-xs font-semibold text-white">Podcast Show</div>
-                <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>5 Podcast Agents</div>
-              </div>
-            </div>
-          </div>
-
-          {/* Title */}
-          <div>
-            <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-              Title
-            </label>
-            <input
-              type="text"
-              required
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder={type === 'event' ? 'e.g. Quantum AI World Summit 2026' : 'e.g. The Synthetic Frontier'}
-              className="input-field w-full text-xs"
-            />
-          </div>
-
-          {/* Description */}
-          <div>
-            <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-              Description &amp; Objectives
-            </label>
-            <textarea
-              rows={2}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Key mission, audience profile, and operational goals..."
-              className="input-field w-full text-xs resize-none"
-            />
-          </div>
-
-          {/* Date & Location */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                Schedule
-              </label>
-              <input
-                type="text"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="input-field w-full text-xs"
-              />
-            </div>
-
-            <div>
-              <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                {type === 'event' ? 'Venue / Location' : 'Distribution Channels'}
-              </label>
-              <input
-                type="text"
-                value={locationOrPlatform}
-                onChange={(e) => setLocationOrPlatform(e.target.value)}
-                className="input-field w-full text-xs"
-              />
-            </div>
-          </div>
-
-          {/* Tags */}
-          <div>
-            <label className="text-caption font-medium block mb-1" style={{ color: 'var(--text-secondary)' }}>
-              Tags (Comma separated)
-            </label>
-            <input
-              type="text"
-              value={tagInput}
-              onChange={(e) => setTagInput(e.target.value)}
-              placeholder="Sarvam AI, Multilingual, Operations..."
-              className="input-field w-full text-xs"
-            />
-          </div>
-
-          {/* Actions */}
-          <div
-            className="pt-3 flex justify-end gap-2"
-            style={{ borderTop: '1px solid var(--border-subtle)' }}
+    <Dialog
+      open
+      onClose={onClose}
+      title="Create Production Workspace"
+      description="Provision an operational workspace with halls, run-of-show agenda, and assigned AI specialists."
+      size="md"
+      footer={
+        <>
+          <Button variant="secondary" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            form="create-project-form"
+            variant="primary"
+            size="sm"
+            leftIcon={<Plus className="h-3.5 w-3.5" />}
           >
-            <button
-              type="button"
-              onClick={onClose}
-              className="btn-secondary"
-              style={{ padding: '6px 14px', fontSize: '12px' }}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn-primary flex items-center gap-1.5"
-              style={{ padding: '7px 18px', fontSize: '12px' }}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Initialize Workspace</span>
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+            Initialize Workspace
+          </Button>
+        </>
+      }
+    >
+      <form id="create-project-form" onSubmit={handleCreate} className="space-y-4">
+        {/* Domain Type Selection */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setType('event');
+              setLocationOrPlatform('Bharat Mandapam, New Delhi');
+            }}
+            className="rounded-[10px] p-3 text-left transition-default flex items-center gap-2.5 cursor-pointer"
+            style={{
+              background: type === 'event' ? 'var(--accent-subtle)' : 'var(--bg-surface-0)',
+              border: `1px solid ${
+                type === 'event' ? 'var(--accent-border)' : 'var(--border-default)'
+              }`,
+            }}
+          >
+            <Calendar
+              className="h-4 w-4 flex-shrink-0"
+              style={{ color: type === 'event' ? 'var(--accent)' : 'var(--text-secondary)' }}
+              aria-hidden="true"
+            />
+            <div>
+              <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                Conference / Event
+              </div>
+              <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+                6 Event Specialists
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setType('podcast');
+              setLocationOrPlatform('Spotify, YouTube, Apple Podcasts');
+            }}
+            className="rounded-[10px] p-3 text-left transition-default flex items-center gap-2.5 cursor-pointer"
+            style={{
+              background: type === 'podcast' ? 'var(--accent-subtle)' : 'var(--bg-surface-0)',
+              border: `1px solid ${
+                type === 'podcast' ? 'var(--accent-border)' : 'var(--border-default)'
+              }`,
+            }}
+          >
+            <Headphones
+              className="h-4 w-4 flex-shrink-0"
+              style={{ color: type === 'podcast' ? 'var(--accent)' : 'var(--text-secondary)' }}
+              aria-hidden="true"
+            />
+            <div>
+              <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                Podcast Show
+              </div>
+              <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+                5 Production Specialists
+              </div>
+            </div>
+          </button>
+        </div>
+
+        <Input
+          label="Title"
+          required
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder={
+            type === 'event' ? 'e.g. Quantum AI World Summit 2026' : 'e.g. The Synthetic Frontier'
+          }
+        />
+
+        <Textarea
+          label="Description & Objectives"
+          rows={2}
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="Key mission, audience profile, and operational goals..."
+        />
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Input
+            label="Schedule"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+          />
+          <Input
+            label={type === 'event' ? 'Venue / Location' : 'Distribution Channels'}
+            value={locationOrPlatform}
+            onChange={(e) => setLocationOrPlatform(e.target.value)}
+          />
+        </div>
+
+        <Input
+          label="Tags (comma-separated)"
+          value={tagInput}
+          onChange={(e) => setTagInput(e.target.value)}
+          placeholder="Sarvam AI, Multilingual, Operations..."
+        />
+      </form>
+    </Dialog>
   );
 }

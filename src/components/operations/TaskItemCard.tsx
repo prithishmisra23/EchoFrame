@@ -3,6 +3,8 @@
 import React from 'react';
 import { Task, TaskPriority } from '@/lib/types';
 import { useEchoFrame } from '@/lib/store';
+import { isTaskOverdue } from '@/lib/selectors';
+import { Badge, BadgeVariant, Button } from '@/components/ui';
 import {
   PhoneCall,
   Calendar,
@@ -17,6 +19,7 @@ import {
   AlertTriangle,
   Megaphone,
   Bell,
+  Link2,
 } from 'lucide-react';
 
 interface TaskItemCardProps {
@@ -25,79 +28,74 @@ interface TaskItemCardProps {
   onInspectExecution: (task: Task) => void;
 }
 
+const PRIORITY_BADGE_MAP: Record<TaskPriority, BadgeVariant> = {
+  critical: 'danger',
+  high: 'warning',
+  medium: 'info',
+  low: 'neutral',
+};
+
 export function TaskItemCard({ task, onReviewApproval, onInspectExecution }: TaskItemCardProps) {
   const { agents } = useEchoFrame();
   const agent = agents.find((a) => a.id === task.assignedAgentId);
 
   const isAwaitingApproval = task.status === 'awaiting_approval';
   const isInProgress = task.status === 'in_progress';
-
-  const getPriorityBadge = (priority: TaskPriority) => {
-    switch (priority) {
-      case 'critical':
-        return 'badge-error';
-      case 'high':
-        return 'badge-warning';
-      default:
-        return 'badge-neutral';
-    }
-  };
+  const overdue = isTaskOverdue(task);
 
   const getActionIcon = () => {
     switch (task.actionPayload?.actionType) {
       case 'voice_call':
-        return <PhoneCall className="h-3 w-3 text-emerald-400" />;
+        return <PhoneCall className="h-3 w-3" style={{ color: 'var(--accent)' }} />;
       case 'calendar_shift':
       case 'schedule_shift':
-        return <Calendar className="h-3 w-3 text-blue-400" />;
+        return <Calendar className="h-3 w-3" style={{ color: 'var(--status-info)' }} />;
       case 'email_outreach':
-        return <Mail className="h-3 w-3 text-purple-400" />;
+        return <Mail className="h-3 w-3" style={{ color: 'var(--accent)' }} />;
       case 'notification_prep':
-        return <Bell className="h-3 w-3 text-amber-400" />;
+        return <Bell className="h-3 w-3" style={{ color: 'var(--status-warning)' }} />;
       case 'incident_action':
-        return <AlertTriangle className="h-3 w-3 text-red-400" />;
+        return <AlertTriangle className="h-3 w-3" style={{ color: 'var(--status-danger)' }} />;
       case 'stage_announcement':
       case 'publish_content':
-        return <Megaphone className="h-3 w-3 text-emerald-400" />;
+        return <Megaphone className="h-3 w-3" style={{ color: 'var(--status-success)' }} />;
       default:
-        return <Database className="h-3 w-3 text-zinc-400" />;
+        return <Database className="h-3 w-3" style={{ color: 'var(--text-tertiary)' }} />;
     }
   };
 
   return (
     <div
-      className={`rounded-lg p-3.5 transition-all flex flex-col justify-between gap-2.5 ${
-        isAwaitingApproval ? 'ring-1 ring-amber-500/30 shadow-sm' : ''
-      }`}
+      className="rounded-[10px] p-3.5 transition-default flex flex-col justify-between gap-2.5"
       style={{
-        background: isAwaitingApproval
-          ? 'linear-gradient(180deg, rgba(245, 158, 11, 0.05) 0%, var(--bg-surface-2) 100%)'
-          : isInProgress
-          ? 'var(--bg-surface-2)'
-          : 'var(--bg-surface-1)',
+        background: isInProgress ? 'var(--bg-surface-2)' : 'var(--bg-surface-1)',
         border: `1px solid ${
           isAwaitingApproval
-            ? 'rgba(245, 158, 11, 0.3)'
+            ? 'var(--status-warning-border)'
             : isInProgress
             ? 'var(--border-strong)'
-            : 'var(--border-subtle)'
+            : 'var(--border-default)'
         }`,
+        boxShadow: 'var(--shadow-sm)',
       }}
     >
       <div>
         {/* Top Header: Priority, Action Type & Project */}
         <div className="flex items-center justify-between gap-2 mb-2">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span
-              className={`badge ${getPriorityBadge(task.priority)} uppercase`}
-              style={{ fontSize: '9px', padding: '1px 6px' }}
-            >
+            <Badge variant={PRIORITY_BADGE_MAP[task.priority]} size="sm" className="uppercase">
               {task.priority}
-            </span>
+            </Badge>
+
+            {overdue && (
+              <Badge variant="danger" size="sm">
+                Overdue
+              </Badge>
+            )}
 
             {task.actionPayload && (
               <span
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px]"
+                className="inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[10px] font-medium"
                 style={{
                   background: 'var(--bg-surface-0)',
                   border: '1px solid var(--border-subtle)',
@@ -110,60 +108,72 @@ export function TaskItemCard({ task, onReviewApproval, onInspectExecution }: Tas
             )}
           </div>
 
-          <span className="text-[10px] text-zinc-500 truncate max-w-[90px] font-mono">
+          <span
+            className="text-[10px] truncate max-w-[96px] font-mono"
+            style={{ color: 'var(--text-tertiary)' }}
+            title={task.projectTitle}
+          >
             {task.projectTitle}
           </span>
         </div>
 
         {/* Task Title */}
-        <h4 className="text-xs font-medium text-white leading-snug line-clamp-2">{task.title}</h4>
+        <h4
+          className="text-xs font-semibold leading-snug line-clamp-2"
+          style={{ color: 'var(--text-primary)' }}
+        >
+          {task.title}
+        </h4>
 
         {/* Description snippet */}
-        <p className="mt-1 text-[11px] line-clamp-2 leading-relaxed" style={{ color: 'var(--text-tertiary)' }}>
+        <p
+          className="mt-1 text-[11px] line-clamp-2 leading-relaxed"
+          style={{ color: 'var(--text-secondary)' }}
+        >
           {task.description}
         </p>
 
-        {/* Operational Metadata Badges: Hall, Due Date, Assignee, Verified */}
+        {/* Operational Metadata */}
         {(task.hall || task.dueDate || task.assignedPersonName || task.assignedTeam || task.completionVerified) && (
           <div className="mt-2 flex flex-wrap gap-1.5">
             {task.hall && (
               <span
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px]"
+                className="inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[10px]"
                 style={{
                   background: 'var(--bg-surface-0)',
                   border: '1px solid var(--border-subtle)',
                   color: 'var(--text-secondary)',
                 }}
               >
-                <MapPin className="h-2.5 w-2.5 text-emerald-400" />
+                <MapPin className="h-2.5 w-2.5" style={{ color: 'var(--accent)' }} />
                 <span className="truncate max-w-[110px]">{task.hall}</span>
               </span>
             )}
 
             {task.dueDate && (
               <span
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px]"
+                className="inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[10px]"
                 style={{
-                  background: 'var(--bg-surface-0)',
-                  border: '1px solid var(--border-subtle)',
-                  color: 'var(--text-secondary)',
+                  background: overdue ? 'var(--status-danger-bg)' : 'var(--bg-surface-0)',
+                  border: `1px solid ${overdue ? 'var(--status-danger-border)' : 'var(--border-subtle)'}`,
+                  color: overdue ? 'var(--status-danger)' : 'var(--text-secondary)',
                 }}
               >
-                <Clock className="h-2.5 w-2.5 text-amber-400" />
+                <Clock className="h-2.5 w-2.5" />
                 <span>{task.dueDate}</span>
               </span>
             )}
 
             {(task.assignedPersonName || task.assignedTeam) && (
               <span
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px]"
+                className="inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[10px]"
                 style={{
                   background: 'var(--bg-surface-0)',
                   border: '1px solid var(--border-subtle)',
                   color: 'var(--text-secondary)',
                 }}
               >
-                <UserCheck className="h-2.5 w-2.5 text-blue-400" />
+                <UserCheck className="h-2.5 w-2.5" style={{ color: 'var(--status-info)' }} />
                 <span className="truncate max-w-[120px]">
                   {task.assignedPersonName || task.assignedTeam}
                 </span>
@@ -171,29 +181,29 @@ export function TaskItemCard({ task, onReviewApproval, onInspectExecution }: Tas
             )}
 
             {task.completionVerified && (
-              <span
-                className="badge badge-accent inline-flex items-center gap-1"
-                style={{ fontSize: '9px', padding: '1px 6px' }}
+              <Badge
+                variant="success"
+                size="sm"
                 title={task.verifiedBy ? `Verified by ${task.verifiedBy}` : 'Completion Verified'}
               >
                 <CheckCircle2 className="h-2.5 w-2.5" />
                 <span>Verified</span>
-              </span>
+              </Badge>
             )}
           </div>
         )}
 
-        {/* Dependencies badge */}
+        {/* Dependencies */}
         {task.dependsOn && task.dependsOn.length > 0 && (
           <div
-            className="mt-2 flex items-center gap-1.5 text-[10px] rounded px-2 py-1"
+            className="mt-2 flex items-center gap-1.5 text-[10px] rounded-[6px] px-2 py-1"
             style={{
               background: 'var(--bg-surface-0)',
               border: '1px solid var(--border-subtle)',
               color: 'var(--text-secondary)',
             }}
           >
-            <span style={{ color: 'var(--status-warning)' }}>⚡</span>
+            <Link2 className="h-3 w-3 flex-shrink-0" style={{ color: 'var(--status-warning)' }} />
             <span>
               {task.status === 'completed'
                 ? 'Prerequisites satisfied'
@@ -202,21 +212,26 @@ export function TaskItemCard({ task, onReviewApproval, onInspectExecution }: Tas
           </div>
         )}
 
-        {/* Action Payload highlight if awaiting approval */}
+        {/* Awaiting approval callout */}
         {isAwaitingApproval && task.actionPayload && (
           <div
-            className="mt-2.5 rounded-md p-2 text-[11px]"
+            className="mt-2.5 rounded-[8px] p-2 text-[11px]"
             style={{
-              background: 'rgba(245, 158, 11, 0.08)',
-              border: '1px solid rgba(245, 158, 11, 0.25)',
-              color: '#fef3c7',
+              background: 'var(--status-warning-bg)',
+              border: '1px solid var(--status-warning-border)',
             }}
           >
-            <div className="font-medium flex items-center gap-1 mb-0.5" style={{ color: 'var(--status-warning)' }}>
+            <div
+              className="font-semibold flex items-center gap-1 mb-0.5"
+              style={{ color: 'var(--status-warning)' }}
+            >
               <ShieldAlert className="h-3 w-3" />
               <span>Requires Human Approval</span>
             </div>
-            <div className="line-clamp-2 font-mono text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+            <div
+              className="line-clamp-2 font-mono text-[10px]"
+              style={{ color: 'var(--text-secondary)' }}
+            >
               {task.actionPayload.recipient && `${task.actionPayload.recipient} • `}
               {task.actionPayload.messageContent}
             </div>
@@ -230,38 +245,38 @@ export function TaskItemCard({ task, onReviewApproval, onInspectExecution }: Tas
         style={{ borderTop: '1px solid var(--border-subtle)' }}
       >
         {agent ? (
-          <div className="flex items-center gap-1.5" title={`Assigned to ${agent.name}`}>
+          <div className="flex items-center gap-1.5 min-w-0" title={`Assigned to ${agent.name}`}>
             <span className="text-sm">{agent.avatar}</span>
-            <span className="text-[11px] font-medium text-zinc-300 truncate max-w-[80px]">
+            <span
+              className="text-[11px] font-medium truncate max-w-[90px]"
+              style={{ color: 'var(--text-secondary)' }}
+            >
               {agent.name.split(' ')[0]}
             </span>
           </div>
         ) : (
-          <span className="text-[11px] text-zinc-500">Ops Team</span>
+          <span className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+            Ops Team
+          </span>
         )}
 
         {isAwaitingApproval ? (
-          <button
+          <Button
+            size="sm"
+            variant="primary"
             onClick={() => onReviewApproval(task)}
-            className="flex items-center gap-1 rounded font-medium transition-all"
+            rightIcon={<ArrowRight className="h-3 w-3" />}
             style={{
               background: 'var(--status-warning)',
-              color: '#000',
-              padding: '4px 9px',
-              fontSize: '11px',
-              fontWeight: 600,
+              color: 'var(--text-inverse)',
             }}
           >
-            <span>Review</span>
-            <ArrowRight className="h-3 w-3" />
-          </button>
+            Review
+          </Button>
         ) : (
-          <button
-            onClick={() => onInspectExecution(task)}
-            className="text-[11px] text-zinc-400 hover:text-white font-medium transition-colors"
-          >
+          <Button size="sm" variant="ghost" onClick={() => onInspectExecution(task)}>
             Logs ({task.executionLog.length})
-          </button>
+          </Button>
         )}
       </div>
     </div>

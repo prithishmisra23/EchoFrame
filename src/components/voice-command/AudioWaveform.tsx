@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
+import { useTheme } from '@/lib/theme';
 
 interface AudioWaveformProps {
   isActive: boolean;
@@ -9,6 +10,7 @@ interface AudioWaveformProps {
 
 export function AudioWaveform({ isActive }: AudioWaveformProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const { resolvedTheme } = useTheme();
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -16,75 +18,53 @@ export function AudioWaveform({ isActive }: AudioWaveformProps) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const styles = getComputedStyle(document.documentElement);
+    const accent = styles.getPropertyValue('--accent').trim() || '#4F46E5';
+    const borderSubtle = styles.getPropertyValue('--border-strong').trim() || '#D1D6E0';
+    const textTertiary = styles.getPropertyValue('--text-tertiary').trim() || '#8792A2';
+
     let animationFrameId: number;
     let phase = 0;
 
     const render = () => {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
       const width = canvas.width;
       const height = canvas.height;
       const centerY = height / 2;
 
-      // Draw background center line
+      ctx.clearRect(0, 0, width, height);
+
+      // Clean baseline
       ctx.beginPath();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+      ctx.strokeStyle = borderSubtle;
       ctx.lineWidth = 1;
       ctx.moveTo(0, centerY);
       ctx.lineTo(width, centerY);
       ctx.stroke();
 
-      if (isActive) {
-        // Multi-frequency glowing sine wave harmonics
-        const waves = [
-          { amplitude: 22, frequency: 0.03, color: 'rgba(16, 185, 129, 0.95)', lineWidth: 3 },
-          { amplitude: 14, frequency: 0.05, color: 'rgba(52, 211, 153, 0.7)', lineWidth: 2 },
-          { amplitude: 8, frequency: 0.08, color: 'rgba(20, 184, 166, 0.5)', lineWidth: 1.5 },
-        ];
+      const barCount = 44;
+      const gap = width / barCount;
+      const barWidth = Math.max(3, Math.floor(gap * 0.45));
 
-        waves.forEach((wave, waveIdx) => {
-          ctx.beginPath();
-          ctx.strokeStyle = wave.color;
-          ctx.lineWidth = wave.lineWidth;
-          ctx.shadowColor = '#10b981';
-          ctx.shadowBlur = waveIdx === 0 ? 12 : 6;
+      for (let i = 0; i < barCount; i++) {
+        const x = i * gap + (gap - barWidth) / 2;
+        const envelope = Math.sin(((i + 0.5) / barCount) * Math.PI);
+        const amplitude = isActive
+          ? (8 + Math.abs(Math.sin(phase + i * 0.45)) * 22 + Math.abs(Math.cos(phase * 1.4 - i * 0.3)) * 10) *
+            envelope
+          : (3 + Math.abs(Math.sin(phase * 0.5 + i * 0.3)) * 4) * envelope;
 
-          for (let x = 0; x < width; x++) {
-            // Envelope so ends taper smoothly to zero
-            const envelope = Math.sin((x / width) * Math.PI);
-            const y = centerY + Math.sin(x * wave.frequency + phase + waveIdx) * wave.amplitude * envelope;
+        const barHeight = Math.max(4, Math.round(amplitude * 2));
+        const y = Math.round(centerY - barHeight / 2);
 
-            if (x === 0) {
-              ctx.moveTo(x, y);
-            } else {
-              ctx.lineTo(x, y);
-            }
-          }
-          ctx.stroke();
-          ctx.shadowBlur = 0;
-        });
-
-        phase += 0.08;
-      } else {
-        // Subtle resting baseline pulse
+        ctx.fillStyle = isActive ? accent : textTertiary;
+        ctx.globalAlpha = isActive ? 0.45 + 0.55 * envelope : 0.35;
         ctx.beginPath();
-        ctx.strokeStyle = 'rgba(16, 185, 129, 0.3)';
-        ctx.lineWidth = 1.5;
-
-        for (let x = 0; x < width; x++) {
-          const envelope = Math.sin((x / width) * Math.PI);
-          const y = centerY + Math.sin(x * 0.02 + phase) * 3 * envelope;
-
-          if (x === 0) {
-            ctx.moveTo(x, y);
-          } else {
-            ctx.lineTo(x, y);
-          }
-        }
-        ctx.stroke();
-        phase += 0.02;
+        ctx.roundRect(x, y, barWidth, barHeight, 2);
+        ctx.fill();
       }
 
+      ctx.globalAlpha = 1;
+      phase += isActive ? 0.12 : 0.03;
       animationFrameId = requestAnimationFrame(render);
     };
 
@@ -93,16 +73,18 @@ export function AudioWaveform({ isActive }: AudioWaveformProps) {
     return () => {
       cancelAnimationFrame(animationFrameId);
     };
-  }, [isActive]);
+  }, [isActive, resolvedTheme]);
 
   return (
-    <div className="relative w-full h-24 flex items-center justify-center">
-      <canvas
-        ref={canvasRef}
-        width={600}
-        height={96}
-        className="w-full h-full max-w-xl"
-      />
+    <div
+      className="relative w-full h-16 flex items-center justify-center rounded-[10px] px-3"
+      style={{
+        background: 'var(--bg-surface-0)',
+        border: '1px solid var(--border-subtle)',
+      }}
+      aria-label={isActive ? 'Audio capture active' : 'Audio waveform idle'}
+    >
+      <canvas ref={canvasRef} width={560} height={64} className="w-full h-full max-w-xl" />
     </div>
   );
 }

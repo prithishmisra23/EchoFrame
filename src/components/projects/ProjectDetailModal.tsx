@@ -4,18 +4,29 @@ import React, { useMemo, useState } from 'react';
 import { Project, EventSpeaker, PodcastGuest, AgendaItem } from '@/lib/types';
 import { useEchoFrame } from '@/lib/store';
 import { detectEventConflicts } from '@/lib/conflict-engine';
+import { deriveEventLifecycleStatus, isDemoProject } from '@/lib/selectors';
 import {
-  X,
+  Badge,
+  BadgeVariant,
+  Button,
+  Dialog,
+  EmptyState,
+  Input,
+  Select,
+  StatusIndicator,
+  Tabs,
+  useToast,
+} from '@/components/ui';
+import {
+  Building2,
   Calendar,
-  Headphones,
   Clock,
-  Users,
-  Sparkles,
+  GitBranch,
+  Headphones,
   Megaphone,
   Mic,
-  AlertTriangle,
-  Building2,
-  GitBranch,
+  Sparkles,
+  Users,
 } from 'lucide-react';
 
 interface ProjectDetailModalProps {
@@ -41,6 +52,18 @@ const AGENDA_STATUSES: AgendaItem['status'][] = [
   'cancelled',
 ];
 
+function getSpeakerVariant(status: EventSpeaker['status']): BadgeVariant {
+  switch (status) {
+    case 'confirmed':
+      return 'success';
+    case 'unavailable':
+    case 'declined':
+      return 'danger';
+    default:
+      return 'warning';
+  }
+}
+
 export function ProjectDetailModal({
   project,
   onClose,
@@ -60,9 +83,12 @@ export function ProjectDetailModal({
     addActivityLog,
   } = useEchoFrame();
 
+  const { toast } = useToast();
   const isEvent = project.type === 'event';
   const [activeTab, setActiveTabLocal] = useState<'roster' | 'agenda' | 'halls' | 'team'>('roster');
 
+  const lifecycleStatus = deriveEventLifecycleStatus(project);
+  const isDemo = isDemoProject(project);
   const assignedAgents = agents.filter((a) => project.assignedAgentIds.includes(a.id));
   const projectConflicts = useMemo(
     () => detectEventConflicts(project, tasks, incidents),
@@ -96,6 +122,11 @@ export function ProjectDetailModal({
       projectTitle: project.title,
       type: 'schedule_updated',
       message: `Speaker ${speaker.name} status updated to ${nextStatus.toUpperCase()}.`,
+    });
+    toast({
+      title: 'Speaker status updated',
+      description: `${speaker.name} marked ${nextStatus}.`,
+      variant: 'info',
     });
   };
 
@@ -159,600 +190,548 @@ export function ProjectDetailModal({
     setActiveApprovalTask(task);
   };
 
+  const tabItems = [
+    {
+      id: 'roster',
+      label: isEvent
+        ? `Speakers (${project.speakers?.length || 0})`
+        : `Podcast Guests (${project.guests?.length || 0})`,
+      icon: <Users className="h-3.5 w-3.5" />,
+    },
+    ...(isEvent
+      ? [
+          {
+            id: 'agenda',
+            label: `Agenda (${project.agenda?.length || 0})`,
+            icon: <Clock className="h-3.5 w-3.5" />,
+          },
+          {
+            id: 'halls',
+            label: `Halls & Venue (${halls.length})`,
+            icon: <Building2 className="h-3.5 w-3.5" />,
+          },
+        ]
+      : []),
+    {
+      id: 'team',
+      label: `Assigned Agents (${assignedAgents.length})`,
+      icon: <Sparkles className="h-3.5 w-3.5" />,
+    },
+  ];
+
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)' }}
-    >
-      <div
-        className="relative w-full max-w-4xl max-h-[90vh] flex flex-col rounded-xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200"
-        style={{
-          background: 'var(--bg-surface-1)',
-          border: '1px solid var(--border-strong)',
-        }}
-      >
-        {/* Close Button */}
-        <button
-          onClick={onClose}
-          className="absolute top-4 right-4 text-zinc-400 hover:text-white transition-colors p-1"
-          title="Close dialog"
-        >
-          <X className="h-4 w-4" />
-        </button>
-
-        {/* Modal Header */}
-        <div
-          className="p-6"
-          style={{
-            background: 'var(--bg-surface-2)',
-            borderBottom: '1px solid var(--border-subtle)',
-          }}
-        >
-          <div className="flex items-center gap-2 mb-2 flex-wrap">
-            <span
-              className="badge"
-              style={{
-                fontSize: '10px',
-                background: isEvent ? 'var(--accent-subtle)' : 'rgba(168, 85, 247, 0.1)',
-                borderColor: isEvent ? 'var(--accent-border)' : 'rgba(168, 85, 247, 0.25)',
-                color: isEvent ? 'var(--accent)' : '#d8b4fe',
-              }}
-            >
-              {isEvent ? <Calendar className="h-3 w-3 mr-1 inline" /> : <Headphones className="h-3 w-3 mr-1 inline" />}
-              {isEvent ? 'Event Operation' : 'Podcast Production'}
-            </span>
-            <span className="text-caption font-mono text-zinc-400">• {project.date}</span>
-            {projectConflicts.length > 0 && (
-              <span className="badge badge-warning" style={{ fontSize: '9px' }}>
-                <AlertTriangle className="h-2.5 w-2.5" />
-                {projectConflicts.length} Live Conflict{projectConflicts.length > 1 ? 's' : ''}
-              </span>
-            )}
-          </div>
-
-          <h2 className="text-subheading" style={{ fontSize: '1.25rem', fontWeight: 600 }}>
-            {project.title}
-          </h2>
-          <p className="mt-1 text-caption max-w-2xl leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-            {project.description}
-          </p>
-
-          {/* Quick Metrics Bar */}
-          <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
-            <div
-              className="rounded-lg p-2"
-              style={{
-                background: 'var(--bg-surface-0)',
-                border: '1px solid var(--border-subtle)',
-              }}
-            >
-              <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>Completion</div>
-              <div className="font-semibold mt-0.5" style={{ color: 'var(--accent)' }}>
-                {project.metrics.progressPercent}%
-              </div>
-            </div>
-            <div
-              className="rounded-lg p-2"
-              style={{
-                background: 'var(--bg-surface-0)',
-                border: '1px solid var(--border-subtle)',
-              }}
-            >
-              <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>Tasks Handled</div>
-              <div className="font-semibold text-white mt-0.5">
-                {project.metrics.tasksCompleted}/{project.metrics.tasksTotal}
-              </div>
-            </div>
-            <div
-              className="rounded-lg p-2"
-              style={{
-                background: 'var(--bg-surface-0)',
-                border: '1px solid var(--border-subtle)',
-              }}
-            >
-              <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
-                {isEvent ? 'Attendees' : 'Guests'}
-              </div>
-              <div className="font-semibold text-white mt-0.5">
-                {isEvent
-                  ? (project.attendees?.length || project.metrics.registeredAttendeesCount || 0).toLocaleString()
-                  : project.guests?.length || 0}
-              </div>
-            </div>
-            <div
-              className="rounded-lg p-2"
-              style={{
-                background: 'var(--bg-surface-0)',
-                border: '1px solid var(--border-subtle)',
-              }}
-            >
-              <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>Live Conflicts</div>
-              <div
-                className="font-semibold mt-0.5"
-                style={{ color: projectConflicts.length > 0 ? '#fbbf24' : 'var(--accent)' }}
-              >
-                {projectConflicts.length}
-              </div>
-            </div>
-          </div>
-
-          {/* Live Conflicts Banner for this Project */}
-          {projectConflicts.length > 0 && (
-            <div
-              className="mt-4 rounded-lg p-3 space-y-2"
-              style={{
-                background: 'rgba(245, 158, 11, 0.08)',
-                border: '1px solid rgba(245, 158, 11, 0.28)',
-              }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-                  <GitBranch className="h-3.5 w-3.5" />
-                  <span>Live Conflicts Affecting {project.title}</span>
-                </div>
-                <button
-                  onClick={() => {
-                    setSelectedProjectId(project.id);
-                    setActiveTab('command');
-                    onClose();
-                  }}
-                  className="text-[11px] font-medium hover:underline"
-                  style={{ color: 'var(--accent)' }}
-                >
-                  Resolve in Voice Command →
-                </button>
-              </div>
-              <div className="space-y-1">
-                {projectConflicts.map((c) => (
-                  <div key={c.id} className="text-[11px] text-zinc-200 flex items-start gap-2">
-                    <span
-                      className={`badge flex-shrink-0 ${c.severity === 'critical' ? 'badge-error' : 'badge-warning'}`}
-                      style={{ fontSize: '9px' }}
-                    >
-                      {c.severity.toUpperCase()}
-                    </span>
-                    <div>
-                      <span className="font-semibold">{c.title}:</span>{' '}
-                      <span className="text-zinc-300">{c.description}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Tab Navigation */}
-        <div
-          className="flex px-6 gap-2 text-xs overflow-x-auto"
-          style={{
-            background: 'var(--bg-surface-0)',
-            borderBottom: '1px solid var(--border-subtle)',
-          }}
-        >
-          <button
-            onClick={() => setActiveTabLocal('roster')}
-            className="py-2.5 px-3 font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap"
-            style={{
-              borderColor: activeTab === 'roster' ? 'var(--accent)' : 'transparent',
-              color: activeTab === 'roster' ? 'var(--accent)' : 'var(--text-tertiary)',
-            }}
-          >
-            <Users className="h-3.5 w-3.5" />
-            <span>
-              {isEvent
-                ? `Speakers (${project.speakers?.length || 0})`
-                : `Podcast Guests (${project.guests?.length || 0})`}
-            </span>
-          </button>
-
-          {isEvent && (
-            <button
-              onClick={() => setActiveTabLocal('agenda')}
-              className="py-2.5 px-3 font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap"
-              style={{
-                borderColor: activeTab === 'agenda' ? 'var(--accent)' : 'transparent',
-                color: activeTab === 'agenda' ? 'var(--accent)' : 'var(--text-tertiary)',
-              }}
-            >
-              <Clock className="h-3.5 w-3.5" />
-              <span>Run-of-Show Agenda ({project.agenda?.length || 0})</span>
-            </button>
-          )}
-
-          {isEvent && (
-            <button
-              onClick={() => setActiveTabLocal('halls')}
-              className="py-2.5 px-3 font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap"
-              style={{
-                borderColor: activeTab === 'halls' ? 'var(--accent)' : 'transparent',
-                color: activeTab === 'halls' ? 'var(--accent)' : 'var(--text-tertiary)',
-              }}
-            >
-              <Building2 className="h-3.5 w-3.5" />
-              <span>Halls &amp; Venue ({halls.length})</span>
-            </button>
-          )}
-
-          <button
-            onClick={() => setActiveTabLocal('team')}
-            className="py-2.5 px-3 font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap"
-            style={{
-              borderColor: activeTab === 'team' ? 'var(--accent)' : 'transparent',
-              color: activeTab === 'team' ? 'var(--accent)' : 'var(--text-tertiary)',
-            }}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Assigned Agents ({assignedAgents.length})</span>
-          </button>
-        </div>
-
-        {/* Tab Content */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-4">
-          {/* Tab 1: Speakers or Guests Roster */}
-          {activeTab === 'roster' && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-tertiary)' }}>
-                  {isEvent
-                    ? 'Speaker Status, Delay Tracking & Briefing Directory'
-                    : 'Talent Guest Roster'}
-                </span>
-
-                <button
-                  onClick={() => onOpenVoiceCampaign(project)}
-                  className="btn-secondary flex items-center gap-1.5 text-xs"
-                  style={{ padding: '5px 12px' }}
-                >
-                  <Megaphone className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
-                  <span>Open Briefing Dispatcher</span>
-                </button>
-              </div>
-
-              <div
-                className="divide-y rounded-lg overflow-hidden"
-                style={{
-                  background: 'var(--bg-surface-0)',
-                  border: '1px solid var(--border-subtle)',
-                  borderColor: 'var(--border-subtle)',
-                }}
-              >
-                {isEvent ? (
-                  project.speakers?.map((spk) => (
-                    <div
-                      key={spk.id}
-                      className="p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h4 className="text-xs font-semibold text-white">{spk.name}</h4>
-                          <span
-                            className={`badge ${
-                              spk.status === 'confirmed'
-                                ? 'badge-accent'
-                                : spk.status === 'unavailable' || spk.status === 'declined'
-                                ? 'badge-error'
-                                : 'badge-warning'
-                            }`}
-                            style={{ fontSize: '9px' }}
-                          >
-                            {spk.status.toUpperCase()}
-                            {spk.status === 'delayed' && spk.delayMinutes ? ` (+${spk.delayMinutes}m)` : ''}
-                          </span>
-                        </div>
-                        <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                          {spk.title} • {spk.company}
-                        </p>
-                        <p className="text-[11px] mt-1" style={{ color: 'var(--text-tertiary)' }}>
-                          Session: <span className="text-zinc-200 font-medium">&ldquo;{spk.sessionTitle}&rdquo;</span> ({spk.stage} • {spk.timeSlot})
-                        </p>
-                        {spk.lastAgentContact && (
-                          <div className="mt-1 text-[10px] font-mono" style={{ color: 'var(--accent)' }}>
-                            {spk.lastAgentContact}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <select
-                          value={spk.status}
-                          onChange={(e) =>
-                            handleSpeakerStatusChange(spk, e.target.value as EventSpeaker['status'])
-                          }
-                          aria-label={`Status for ${spk.name}`}
-                          className="rounded-md px-2 py-1 text-[11px] font-medium text-zinc-100 focus:outline-none"
-                          style={{
-                            background: 'var(--bg-surface-2)',
-                            border: '1px solid var(--border-default)',
-                          }}
-                        >
-                          {SPEAKER_STATUSES.map((st) => (
-                            <option key={st} value={st} className="bg-zinc-900">
-                              {st.toUpperCase()}
-                            </option>
-                          ))}
-                        </select>
-
-                        {spk.status === 'delayed' && (
-                          <input
-                            type="number"
-                            min={5}
-                            step={5}
-                            value={spk.delayMinutes || 15}
-                            onChange={(e) =>
-                              handleSpeakerDelayChange(spk, Number(e.target.value) || 15)
-                            }
-                            aria-label={`Delay minutes for ${spk.name}`}
-                            className="w-16 rounded-md px-2 py-1 text-[11px] font-mono text-amber-300 focus:outline-none"
-                            style={{
-                              background: 'var(--bg-surface-2)',
-                              border: '1px solid rgba(245, 158, 11, 0.35)',
-                            }}
-                            title="Delay in minutes"
-                          />
-                        )}
-
-                        <button
-                          onClick={() => handleStageBriefingTask(spk)}
-                          className="btn-secondary flex items-center gap-1.5"
-                          style={{ padding: '5px 10px', fontSize: '11px' }}
-                        >
-                          <Megaphone className="h-3 w-3" style={{ color: 'var(--accent)' }} />
-                          <span>Stage Briefing</span>
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  project.guests?.map((gst) => (
-                    <div
-                      key={gst.id}
-                      className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h4 className="text-xs font-semibold text-white">{gst.name}</h4>
-                          <span
-                            className="badge"
-                            style={{
-                              fontSize: '9px',
-                              background: 'rgba(168, 85, 247, 0.1)',
-                              borderColor: 'rgba(168, 85, 247, 0.25)',
-                              color: '#d8b4fe',
-                            }}
-                          >
-                            Episode {gst.episodeNumber}
-                          </span>
-                        </div>
-                        <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                          {gst.role}
-                        </p>
-                        <p className="text-[11px] mt-1" style={{ color: 'var(--text-tertiary)' }}>
-                          Topic: <span className="text-white font-medium">{gst.topic}</span>
-                        </p>
-                        <div className="text-[10px] text-zinc-500 mt-0.5">
-                          Recording: {gst.recordingDate}
-                        </div>
-                      </div>
-
-                      <button
-                        onClick={() => handleStageBriefingTask(gst)}
-                        className="btn-secondary self-start sm:self-auto flex items-center gap-1.5"
-                        style={{ padding: '5px 12px', fontSize: '11px' }}
-                      >
-                        <Megaphone className="h-3 w-3" style={{ color: 'var(--accent)' }} />
-                        <span>Prep Briefing</span>
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Tab 2: Agenda Run of Show */}
-          {activeTab === 'agenda' && isEvent && (
-            <div className="space-y-3">
-              <div className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-tertiary)' }}>
-                Auditorium Schedule — Manage Session Status &amp; Hall Assignment
-              </div>
-
-              <div
-                className="divide-y rounded-lg overflow-hidden"
-                style={{
-                  background: 'var(--bg-surface-0)',
-                  border: '1px solid var(--border-subtle)',
-                  borderColor: 'var(--border-subtle)',
-                }}
-              >
-                {project.agenda?.map((item) => (
-                  <div
-                    key={item.id}
-                    className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div className="flex items-start gap-3 min-w-0">
-                      <div className="font-mono text-xs font-semibold w-20 flex-shrink-0" style={{ color: 'var(--accent)' }}>
-                        {item.time}
-                        {item.day && (
-                          <div className="text-[9px] text-zinc-500 font-normal">{item.day}</div>
-                        )}
-                      </div>
-
-                      <div className="min-w-0">
-                        <h4 className="text-xs font-medium text-white">{item.title}</h4>
-                        <p className="text-caption mt-0.5 truncate">
-                          {item.speaker} • {item.durationMinutes} min
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
-                      <select
-                        value={item.stage}
-                        onChange={(e) => handleAgendaHallChange(item, e.target.value)}
-                        aria-label={`Hall for ${item.title}`}
-                        className="rounded-md px-2 py-1 text-[11px] text-zinc-200 focus:outline-none max-w-[170px]"
-                        style={{
-                          background: 'var(--bg-surface-2)',
-                          border: '1px solid var(--border-default)',
-                        }}
-                      >
-                        {stageOptions.map((st) => (
-                          <option key={st} value={st} className="bg-zinc-900">
-                            {st}
-                          </option>
-                        ))}
-                      </select>
-
-                      <select
-                        value={item.status}
-                        onChange={(e) =>
-                          handleAgendaStatusChange(item, e.target.value as AgendaItem['status'])
-                        }
-                        aria-label={`Status for ${item.title}`}
-                        className="rounded-md px-2 py-1 text-[11px] font-medium text-zinc-100 focus:outline-none"
-                        style={{
-                          background: 'var(--bg-surface-2)',
-                          border: '1px solid var(--border-default)',
-                        }}
-                      >
-                        {AGENDA_STATUSES.map((st) => (
-                          <option key={st} value={st} className="bg-zinc-900">
-                            {st.toUpperCase()}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Tab 3: Halls & Venue */}
-          {activeTab === 'halls' && isEvent && (
-            <div className="space-y-3">
-              <div className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-tertiary)' }}>
-                Venue Halls &amp; A/V Readiness
-              </div>
-
-              {halls.length === 0 ? (
-                <div className="p-6 text-center text-caption rounded-lg" style={{ background: 'var(--bg-surface-0)', border: '1px solid var(--border-subtle)' }}>
-                  No halls configured for this event yet.
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {halls.map((hall) => (
-                    <div
-                      key={hall.id}
-                      className="rounded-lg p-3.5 space-y-2"
-                      style={{
-                        background: 'var(--bg-surface-0)',
-                        border: '1px solid var(--border-subtle)',
-                      }}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <h4 className="text-xs font-semibold text-white">{hall.name}</h4>
-                        <span
-                          className={`badge ${
-                            hall.status === 'operational'
-                              ? 'badge-accent'
-                              : hall.status === 'issue'
-                              ? 'badge-error'
-                              : 'badge-warning'
-                          }`}
-                          style={{ fontSize: '9px' }}
-                        >
-                          {hall.status.toUpperCase()}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-zinc-400">
-                        Zone: {hall.zone} • Capacity: {hall.capacity.toLocaleString()}
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {hall.avEquipment.map((eq) => (
-                          <span key={eq} className="badge badge-neutral" style={{ fontSize: '9px' }}>
-                            {eq}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Tab 4: Assigned Agents Team */}
-          {activeTab === 'team' && (
-            <div className="space-y-3">
-              <div className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-tertiary)' }}>
-                Assigned Team of Specialized AI Agents
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {assignedAgents.map((agent) => (
-                  <div
-                    key={agent.id}
-                    className="p-3 rounded-lg flex items-center justify-between gap-3"
-                    style={{
-                      background: 'var(--bg-surface-0)',
-                      border: '1px solid var(--border-subtle)',
-                    }}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-xl">{agent.avatar}</span>
-                      <div>
-                        <div className="text-xs font-medium text-white">{agent.name}</div>
-                        <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
-                          {agent.title} • {agent.voiceConfig.language || 'en-IN'}
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      onClick={() => onTestVoiceAgent(agent.id)}
-                      className="btn-secondary p-1.5"
-                      title="Test Sarvam Voice Persona"
-                    >
-                      <Mic className="h-3 w-3" style={{ color: 'var(--accent)' }} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Footer Actions */}
-        <div
-          className="flex items-center justify-between px-6 py-3.5"
-          style={{
-            background: 'var(--bg-surface-2)',
-            borderTop: '1px solid var(--border-subtle)',
-          }}
-        >
-          <button
+    <Dialog
+      open
+      onClose={onClose}
+      size="xl"
+      title={project.title}
+      description={project.description}
+      footer={
+        <div className="flex w-full items-center justify-between gap-2 flex-wrap">
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={() => {
               setSelectedProjectId(project.id);
               setActiveTab('operations');
               onClose();
             }}
-            className="text-caption hover:underline font-medium"
-            style={{ color: 'var(--accent)' }}
           >
-            Open Live Operations for this project →
-          </button>
-
-          <button
-            onClick={onClose}
-            className="btn-secondary"
-            style={{ padding: '6px 14px', fontSize: '11px' }}
-          >
+            Open Live Operations →
+          </Button>
+          <Button variant="secondary" size="sm" onClick={onClose}>
             Close
-          </button>
+          </Button>
         </div>
+      }
+    >
+      <div className="space-y-4">
+        {/* Status & Metadata Strip */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <Badge variant="accent" size="sm">
+            {isEvent ? <Calendar className="h-3 w-3" /> : <Headphones className="h-3 w-3" />}
+            <span>{isEvent ? 'Event Operation' : 'Podcast Production'}</span>
+          </Badge>
+          <Badge variant="neutral" size="sm">
+            {lifecycleStatus}
+          </Badge>
+          {isDemo && (
+            <Badge variant="info" size="sm">
+              Demo
+            </Badge>
+          )}
+          <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+            {project.date} · {project.locationOrPlatform}
+          </span>
+          {projectConflicts.length > 0 && (
+            <Badge variant="warning" size="sm">
+              {projectConflicts.length} Live Conflict{projectConflicts.length > 1 ? 's' : ''}
+            </Badge>
+          )}
+        </div>
+
+        {/* Metrics Summary */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+          <div
+            className="rounded-[8px] p-2.5"
+            style={{
+              background: 'var(--bg-surface-0)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+              Completion
+            </div>
+            <div className="text-sm font-semibold mt-0.5" style={{ color: 'var(--accent)' }}>
+              {project.metrics.progressPercent}%
+            </div>
+          </div>
+          <div
+            className="rounded-[8px] p-2.5"
+            style={{
+              background: 'var(--bg-surface-0)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+              Tasks Handled
+            </div>
+            <div className="text-sm font-semibold mt-0.5" style={{ color: 'var(--text-primary)' }}>
+              {project.metrics.tasksCompleted}/{project.metrics.tasksTotal}
+            </div>
+          </div>
+          <div
+            className="rounded-[8px] p-2.5"
+            style={{
+              background: 'var(--bg-surface-0)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+              {isEvent ? 'Attendees' : 'Guests'}
+            </div>
+            <div className="text-sm font-semibold mt-0.5" style={{ color: 'var(--text-primary)' }}>
+              {isEvent
+                ? (project.attendees?.length || project.metrics.registeredAttendeesCount || 0).toLocaleString()
+                : project.guests?.length || 0}
+            </div>
+          </div>
+          <div
+            className="rounded-[8px] p-2.5"
+            style={{
+              background: 'var(--bg-surface-0)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+              Live Conflicts
+            </div>
+            <div
+              className="text-sm font-semibold mt-0.5"
+              style={{
+                color: projectConflicts.length > 0 ? 'var(--status-warning)' : 'var(--status-success)',
+              }}
+            >
+              {projectConflicts.length}
+            </div>
+          </div>
+        </div>
+
+        {/* Live Conflicts Callout */}
+        {projectConflicts.length > 0 && (
+          <div
+            className="rounded-[10px] p-3 space-y-2"
+            style={{
+              background: 'var(--status-warning-bg)',
+              border: '1px solid var(--status-warning-border)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div
+                className="flex items-center gap-1.5 text-xs font-semibold"
+                style={{ color: 'var(--status-warning)' }}
+              >
+                <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Live Conflicts Affecting {project.title}</span>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setSelectedProjectId(project.id);
+                  setActiveTab('voice-inbox');
+                  onClose();
+                }}
+              >
+                Resolve in Voice Inbox →
+              </Button>
+            </div>
+            <div className="space-y-1">
+              {projectConflicts.map((c) => (
+                <div key={c.id} className="text-xs flex items-start gap-2">
+                  <Badge
+                    variant={c.severity === 'critical' ? 'danger' : 'warning'}
+                    size="sm"
+                    className="flex-shrink-0"
+                  >
+                    {c.severity.toUpperCase()}
+                  </Badge>
+                  <div style={{ color: 'var(--text-primary)' }}>
+                    <span className="font-semibold">{c.title}:</span>{' '}
+                    <span style={{ color: 'var(--text-secondary)' }}>{c.description}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Tabs */}
+        <Tabs
+          items={tabItems}
+          value={activeTab}
+          onChange={(id) => setActiveTabLocal(id as typeof activeTab)}
+          ariaLabel="Event details sections"
+        />
+
+        {/* Tab 1: Roster */}
+        {activeTab === 'roster' && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span
+                className="text-[11px] font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--text-tertiary)' }}
+              >
+                {isEvent
+                  ? 'Speaker Status, Delay Tracking & Briefing Directory'
+                  : 'Talent Guest Roster'}
+              </span>
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<Megaphone className="h-3.5 w-3.5" />}
+                onClick={() => onOpenVoiceCampaign(project)}
+              >
+                Open Briefing Dispatcher
+              </Button>
+            </div>
+
+            <div
+              className="divide-y divide-[var(--border-subtle)] rounded-[10px] overflow-hidden"
+              style={{
+                background: 'var(--bg-surface-0)',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              {isEvent ? (
+                project.speakers?.map((spk) => (
+                  <div
+                    key={spk.id}
+                    className="p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h4 className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                          {spk.name}
+                        </h4>
+                        <Badge variant={getSpeakerVariant(spk.status)} size="sm">
+                          {spk.status.toUpperCase()}
+                          {spk.status === 'delayed' && spk.delayMinutes
+                            ? ` (+${spk.delayMinutes}m)`
+                            : ''}
+                        </Badge>
+                      </div>
+                      <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                        {spk.title} · {spk.company}
+                      </p>
+                      <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
+                        Session:{' '}
+                        <span style={{ color: 'var(--text-primary)' }} className="font-medium">
+                          &ldquo;{spk.sessionTitle}&rdquo;
+                        </span>{' '}
+                        ({spk.stage} · {spk.timeSlot})
+                      </p>
+                      {spk.lastAgentContact && (
+                        <div className="text-[11px] font-mono" style={{ color: 'var(--accent)' }}>
+                          {spk.lastAgentContact}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Select
+                        value={spk.status}
+                        onChange={(e) =>
+                          handleSpeakerStatusChange(spk, e.target.value as EventSpeaker['status'])
+                        }
+                        aria-label={`Status for ${spk.name}`}
+                        className="h-8 text-xs"
+                      >
+                        {SPEAKER_STATUSES.map((st) => (
+                          <option key={st} value={st}>
+                            {st.toUpperCase()}
+                          </option>
+                        ))}
+                      </Select>
+
+                      {spk.status === 'delayed' && (
+                        <Input
+                          type="number"
+                          min={5}
+                          step={5}
+                          value={spk.delayMinutes || 15}
+                          onChange={(e) =>
+                            handleSpeakerDelayChange(spk, Number(e.target.value) || 15)
+                          }
+                          aria-label={`Delay minutes for ${spk.name}`}
+                          className="h-8 w-20 text-xs font-mono"
+                          title="Delay in minutes"
+                        />
+                      )}
+
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        leftIcon={<Megaphone className="h-3 w-3" />}
+                        onClick={() => handleStageBriefingTask(spk)}
+                      >
+                        Stage Briefing
+                      </Button>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                project.guests?.map((gst) => (
+                  <div
+                    key={gst.id}
+                    className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                          {gst.name}
+                        </h4>
+                        <Badge variant="accent" size="sm">
+                          Episode {gst.episodeNumber}
+                        </Badge>
+                      </div>
+                      <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                        {gst.role}
+                      </p>
+                      <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
+                        Topic:{' '}
+                        <span style={{ color: 'var(--text-primary)' }} className="font-medium">
+                          {gst.topic}
+                        </span>
+                      </p>
+                      <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+                        Recording: {gst.recordingDate}
+                      </div>
+                    </div>
+
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<Megaphone className="h-3 w-3" />}
+                      onClick={() => handleStageBriefingTask(gst)}
+                    >
+                      Prep Briefing
+                    </Button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Tab 2: Agenda */}
+        {activeTab === 'agenda' && isEvent && (
+          <div className="space-y-3">
+            <div
+              className="text-[11px] font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--text-tertiary)' }}
+            >
+              Auditorium Schedule — Manage Session Status &amp; Hall Assignment
+            </div>
+
+            <div
+              className="divide-y divide-[var(--border-subtle)] rounded-[10px] overflow-hidden"
+              style={{
+                background: 'var(--bg-surface-0)',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              {project.agenda?.map((item) => (
+                <div
+                  key={item.id}
+                  className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div
+                      className="font-mono text-xs font-semibold w-20 flex-shrink-0"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      {item.time}
+                      {item.day && (
+                        <div className="text-[11px] font-normal" style={{ color: 'var(--text-tertiary)' }}>
+                          {item.day}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="min-w-0">
+                      <h4 className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {item.title}
+                      </h4>
+                      <p className="text-xs mt-0.5 truncate" style={{ color: 'var(--text-secondary)' }}>
+                        {item.speaker} · {item.durationMinutes} min
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+                    <Select
+                      value={item.stage}
+                      onChange={(e) => handleAgendaHallChange(item, e.target.value)}
+                      aria-label={`Hall for ${item.title}`}
+                      className="h-8 text-xs max-w-[180px]"
+                    >
+                      {stageOptions.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </Select>
+
+                    <Select
+                      value={item.status}
+                      onChange={(e) =>
+                        handleAgendaStatusChange(item, e.target.value as AgendaItem['status'])
+                      }
+                      aria-label={`Status for ${item.title}`}
+                      className="h-8 text-xs"
+                    >
+                      {AGENDA_STATUSES.map((st) => (
+                        <option key={st} value={st}>
+                          {st.toUpperCase()}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Tab 3: Halls */}
+        {activeTab === 'halls' && isEvent && (
+          <div className="space-y-3">
+            <div
+              className="text-[11px] font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--text-tertiary)' }}
+            >
+              Venue Halls &amp; A/V Readiness
+            </div>
+
+            {halls.length === 0 ? (
+              <EmptyState
+                title="No halls configured"
+                description="No halls have been assigned to this event yet."
+              />
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {halls.map((hall) => (
+                  <div
+                    key={hall.id}
+                    className="rounded-[10px] p-3.5 space-y-2"
+                    style={{
+                      background: 'var(--bg-surface-0)',
+                      border: '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {hall.name}
+                      </h4>
+                      <StatusIndicator
+                        status={
+                          hall.status === 'operational'
+                            ? 'success'
+                            : hall.status === 'issue'
+                            ? 'danger'
+                            : 'warning'
+                        }
+                        label={hall.status.toUpperCase()}
+                      />
+                    </div>
+                    <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      Zone: {hall.zone} · Capacity: {hall.capacity.toLocaleString()}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {hall.avEquipment.map((eq) => (
+                        <Badge key={eq} variant="neutral" size="sm">
+                          {eq}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab 4: Assigned Agents */}
+        {activeTab === 'team' && (
+          <div className="space-y-3">
+            <div
+              className="text-[11px] font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--text-tertiary)' }}
+            >
+              Assigned AI Agent Profiles
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {assignedAgents.map((agent) => (
+                <div
+                  key={agent.id}
+                  className="p-3 rounded-[10px] flex items-center justify-between gap-3"
+                  style={{
+                    background: 'var(--bg-surface-0)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="text-xl flex-shrink-0">{agent.avatar}</span>
+                    <div className="min-w-0">
+                      <div
+                        className="text-xs font-semibold truncate"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {agent.name}
+                      </div>
+                      <div className="text-[11px] truncate" style={{ color: 'var(--text-tertiary)' }}>
+                        {agent.title} · {agent.voiceConfig.language || 'en-IN'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => onTestVoiceAgent(agent.id)}
+                    aria-label={`Preview voice for ${agent.name}`}
+                    leftIcon={<Mic className="h-3.5 w-3.5" />}
+                  >
+                    Voice
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
-    </div>
+    </Dialog>
   );
 }

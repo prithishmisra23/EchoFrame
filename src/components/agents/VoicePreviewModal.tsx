@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Agent } from '@/lib/types';
 import { useEchoFrame } from '@/lib/store';
 import { speechService } from '@/lib/speech-service';
-import { X, Play, Square, Loader2 } from 'lucide-react';
+import { Badge, Button, Dialog, StatusIndicator, Textarea } from '@/components/ui';
+import { Play, Square } from 'lucide-react';
 
 interface VoicePreviewModalProps {
   agent: Agent;
@@ -46,6 +47,11 @@ export function VoicePreviewModal({ agent, onClose }: VoicePreviewModalProps) {
       speechService.stopSpeaking();
     };
   }, []);
+
+  const handleClose = () => {
+    stopAllPlayback();
+    onClose();
+  };
 
   const speakWithBrowserFallback = (reason?: string) => {
     setPlaybackEngine('browser');
@@ -93,7 +99,9 @@ export function VoicePreviewModal({ agent, onClose }: VoicePreviewModalProps) {
         const audio = new Audio(data.audioDataUri);
         audioRef.current = audio;
         setPlaybackEngine('sarvam');
-        setStatusNote(`Playing Sarvam Bulbul TTS (${agent.voiceConfig.language || sarvamSettings.defaultLanguage})`);
+        setStatusNote(
+          `Playing Sarvam Bulbul TTS (${agent.voiceConfig.language || sarvamSettings.defaultLanguage})`
+        );
         setIsPlaying(true);
         audio.onended = () => {
           setIsPlaying(false);
@@ -107,8 +115,8 @@ export function VoicePreviewModal({ agent, onClose }: VoicePreviewModalProps) {
       } else {
         speakWithBrowserFallback(
           data.isConfigured
-            ? `Sarvam TTS error — using Web Speech fallback`
-            : 'Sarvam API key not set — using Web Speech fallback'
+            ? 'Sarvam TTS returned an error — using Web Speech fallback'
+            : 'Sarvam API key not configured — using Web Speech fallback'
         );
       }
     } catch {
@@ -118,190 +126,145 @@ export function VoicePreviewModal({ agent, onClose }: VoicePreviewModalProps) {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)' }}
-    >
-      <div
-        className="relative w-full max-w-lg rounded-xl p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200"
-        style={{
-          background: 'var(--bg-surface-1)',
-          border: '1px solid var(--border-strong)',
-        }}
-      >
-        {/* Close Button */}
-        <button
-          onClick={() => {
-            stopAllPlayback();
-            onClose();
-          }}
-          className="absolute top-4 right-4 text-zinc-400 hover:text-white transition-colors"
-          title="Close preview"
-        >
-          <X className="h-4 w-4" />
-        </button>
-
-        {/* Agent Info Header */}
-        <div className="flex items-center gap-3">
-          <div
-            className="flex h-12 w-12 items-center justify-center rounded-lg text-2xl"
-            style={{
-              background: 'var(--bg-surface-2)',
-              border: '1px solid var(--border-default)',
-            }}
-          >
-            {agent.avatar}
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-subheading" style={{ fontSize: '1.1rem', fontWeight: 600 }}>
-                {agent.name}
-              </h2>
-              <span
-                className="badge badge-accent uppercase font-mono"
-                style={{ fontSize: '9px' }}
-              >
-                {agent.voiceConfig.provider === 'sarvam' ? 'Sarvam AI Engine' : 'Web Speech Engine'}
-              </span>
-            </div>
-            <p className="text-caption mt-0.5" style={{ color: 'var(--text-tertiary)' }}>
-              {agent.title}
-            </p>
-          </div>
+    <Dialog
+      open
+      onClose={handleClose}
+      size="md"
+      title={
+        <div className="flex items-center gap-2.5">
+          <span>{agent.avatar}</span>
+          <span>{agent.name}</span>
+          <Badge variant="accent" size="sm">
+            {agent.voiceConfig.provider === 'sarvam' ? 'Sarvam AI Engine' : 'Web Speech Engine'}
+          </Badge>
         </div>
-
-        {/* Animated Audio Waveform Box */}
+      }
+      description={agent.title}
+      footer={
+        <>
+          <Button variant="secondary" size="sm" onClick={handleClose}>
+            Done
+          </Button>
+          <Button
+            variant={isPlaying ? 'danger' : 'primary'}
+            size="sm"
+            loading={isSynthesizing}
+            onClick={handlePlayVoice}
+            leftIcon={
+              isPlaying ? (
+                <Square className="h-3.5 w-3.5" />
+              ) : (
+                <Play className="h-3.5 w-3.5" />
+              )
+            }
+          >
+            {isSynthesizing
+              ? 'Synthesizing…'
+              : isPlaying
+              ? 'Stop Playback'
+              : 'Speak Voice Persona'}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {/* Waveform Preview Box */}
         <div
-          className="mt-5 rounded-lg p-5 flex flex-col items-center justify-center"
+          className="rounded-[10px] p-5 flex flex-col items-center justify-center"
           style={{
             background: 'var(--bg-surface-0)',
             border: '1px solid var(--border-subtle)',
           }}
         >
-          <div className="flex items-center justify-center gap-1.5 h-14 w-full">
+          <div className="flex items-center justify-center gap-1.5 h-12 w-full">
             {[40, 65, 85, 30, 95, 50, 75, 45, 90, 60, 35, 80, 55, 70].map((h, i) => (
               <div
                 key={i}
-                className="w-1.5 rounded-full transition-all duration-200"
+                className="w-1.5 rounded-full transition-default"
                 style={{
-                  height: isPlaying ? `${Math.max(12, h)}%` : '6px',
+                  height: isPlaying ? `${Math.max(15, h)}%` : '6px',
                   background: isPlaying ? 'var(--accent)' : 'var(--bg-surface-3)',
                 }}
               />
             ))}
           </div>
 
-          <div className="mt-3 flex items-center gap-2 text-xs">
-            <span
-              className="status-dot"
-              style={{
-                background: isPlaying || isSynthesizing ? 'var(--accent)' : 'var(--text-tertiary)',
-                animation: isPlaying || isSynthesizing ? 'statusPulse 1s infinite' : 'none',
-              }}
+          <div className="mt-3">
+            <StatusIndicator
+              status={isPlaying || isSynthesizing ? 'accent' : 'neutral'}
+              label={statusNote || 'Sarvam Bulbul TTS + Web Speech fallback ready'}
+              pulse={isPlaying || isSynthesizing}
             />
-            <span style={{ color: isPlaying || isSynthesizing ? 'var(--accent)' : 'var(--text-tertiary)' }}>
-              {statusNote || 'Sarvam Bulbul TTS + Web Speech fallback ready'}
-            </span>
           </div>
 
           {playbackEngine && (
-            <span className="mt-1.5 text-[10px] font-mono text-zinc-400">
+            <span className="mt-1.5 text-[11px] font-mono" style={{ color: 'var(--text-tertiary)' }}>
               Active output: {playbackEngine === 'sarvam' ? 'Sarvam Bulbul Audio' : 'Browser Web Speech'}
             </span>
           )}
         </div>
 
-        {/* Voice Parameters Badge */}
-        <div className="mt-4 grid grid-cols-3 gap-2 text-center text-xs">
+        {/* Voice Parameters */}
+        <div className="grid grid-cols-3 gap-2 text-center">
           <div
-            className="rounded-lg p-2"
+            className="rounded-[8px] p-2.5"
             style={{
-              background: 'var(--bg-surface-2)',
+              background: 'var(--bg-surface-0)',
               border: '1px solid var(--border-subtle)',
             }}
           >
-            <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>Speaker ID</div>
-            <div className="font-mono text-white truncate mt-0.5 text-[10px]">
+            <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+              Speaker ID
+            </div>
+            <div
+              className="font-mono text-xs font-medium truncate mt-0.5"
+              style={{ color: 'var(--text-primary)' }}
+            >
               {agent.voiceConfig.voiceId}
             </div>
           </div>
           <div
-            className="rounded-lg p-2"
+            className="rounded-[8px] p-2.5"
             style={{
-              background: 'var(--bg-surface-2)',
+              background: 'var(--bg-surface-0)',
               border: '1px solid var(--border-subtle)',
             }}
           >
-            <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>Language</div>
-            <div className="font-medium mt-0.5 text-[11px]" style={{ color: 'var(--accent)' }}>
+            <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+              Language
+            </div>
+            <div className="text-xs font-medium mt-0.5" style={{ color: 'var(--accent)' }}>
               {agent.voiceConfig.language || sarvamSettings.defaultLanguage}
             </div>
           </div>
           <div
-            className="rounded-lg p-2"
+            className="rounded-[8px] p-2.5"
             style={{
-              background: 'var(--bg-surface-2)',
+              background: 'var(--bg-surface-0)',
               border: '1px solid var(--border-subtle)',
             }}
           >
-            <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>Pace</div>
-            <div className="font-medium text-white mt-0.5 text-[11px]">{agent.voiceConfig.speed}x</div>
+            <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+              Pace
+            </div>
+            <div
+              className="text-xs font-medium mt-0.5 tabular-nums"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {agent.voiceConfig.speed}x
+            </div>
           </div>
         </div>
 
-        {/* Sample Voice Script textarea */}
-        <div className="mt-4">
-          <div className="flex items-center justify-between mb-1.5 text-caption">
-            <span style={{ color: 'var(--text-secondary)', fontWeight: 500 }}>Spoken Test Script:</span>
-            <span style={{ color: 'var(--text-tertiary)' }}>Editable Preview</span>
-          </div>
-          <textarea
-            value={samplePhrase}
-            onChange={(e) => setSamplePhrase(e.target.value)}
-            rows={3}
-            className="input-field w-full text-xs resize-none leading-relaxed"
-            style={{ borderRadius: 'var(--radius-md)' }}
-          />
-        </div>
-
-        {/* Actions */}
-        <div className="mt-5 flex items-center gap-3">
-          <button
-            onClick={handlePlayVoice}
-            disabled={isSynthesizing}
-            className={`flex-1 flex items-center justify-center gap-2 ${
-              isPlaying ? 'btn-secondary text-amber-300' : 'btn-primary'
-            }`}
-            style={{ padding: '8px 16px', fontSize: '12px' }}
-          >
-            {isSynthesizing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : isPlaying ? (
-              <Square className="h-3.5 w-3.5" />
-            ) : (
-              <Play className="h-3.5 w-3.5 fill-current" />
-            )}
-            <span>
-              {isSynthesizing
-                ? 'Synthesizing…'
-                : isPlaying
-                ? 'Stop Playback'
-                : 'Speak Voice Persona'}
-            </span>
-          </button>
-
-          <button
-            onClick={() => {
-              stopAllPlayback();
-              onClose();
-            }}
-            className="btn-secondary"
-            style={{ padding: '8px 18px', fontSize: '12px' }}
-          >
-            Done
-          </button>
-        </div>
+        {/* Sample Script */}
+        <Textarea
+          label="Spoken Test Script"
+          hint="Edit script before testing playback"
+          value={samplePhrase}
+          onChange={(e) => setSamplePhrase(e.target.value)}
+          rows={3}
+        />
       </div>
-    </div>
+    </Dialog>
   );
 }

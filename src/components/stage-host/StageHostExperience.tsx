@@ -1,83 +1,98 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEchoFrame } from '@/lib/store';
 import { speechService } from '@/lib/speech-service';
 import type { Announcement, AnnouncementType, IndicLanguageCode } from '@/lib/types';
 import {
-  Radio,
-  Play,
-  Pause,
-  Square,
-  RotateCcw,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  EmptyState,
+  Input,
+  Select,
+  StatusIndicator,
+  Tabs,
+  Textarea,
+  useToast,
+} from '@/components/ui';
+import {
+  AlertTriangle,
+  Check,
   CheckCircle2,
-  Volume2,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
   Clock,
-  Sparkles,
-  Mic,
-  MicOff,
+  Copy,
+  Download,
+  Edit3,
   Headphones,
   Layers,
-  ChevronRight,
-  Download,
-  Copy,
-  Check,
-  AlertTriangle,
-  Plus,
-  Edit3,
-  History,
   ListChecks,
+  Mic,
+  MicOff,
+  Pause,
+  Play,
+  Plus,
+  Radio,
+  RotateCcw,
+  Sparkles,
+  Square,
+  Volume2,
 } from 'lucide-react';
 
-const LANGUAGE_OPTIONS: { code: IndicLanguageCode; label: string; short: string }[] = [
-  { code: 'en-IN', label: 'English (India)', short: 'EN' },
-  { code: 'hi-IN', label: 'हिन्दी (Hindi)', short: 'HI' },
-  { code: 'ta-IN', label: 'தமிழ் (Tamil)', short: 'TA' },
-  { code: 'te-IN', label: 'తెలుగు (Telugu)', short: 'TE' },
-  { code: 'kn-IN', label: 'ಕನ್ನಡ (Kannada)', short: 'KN' },
-  { code: 'bn-IN', label: 'বাংলা (Bengali)', short: 'BN' },
-  { code: 'mr-IN', label: 'मराठी (Marathi)', short: 'MR' },
+const LANGUAGE_OPTIONS: { value: IndicLanguageCode; label: string }[] = [
+  { value: 'en-IN', label: 'English (India) — en-IN' },
+  { value: 'hi-IN', label: 'हिन्दी (Hindi) — hi-IN' },
+  { value: 'ta-IN', label: 'தமிழ் (Tamil) — ta-IN' },
+  { value: 'te-IN', label: 'తెలుగు (Telugu) — te-IN' },
+  { value: 'kn-IN', label: 'ಕನ್ನಡ (Kannada) — kn-IN' },
+  { value: 'bn-IN', label: 'বাংলা (Bengali) — bn-IN' },
+  { value: 'mr-IN', label: 'मराठी (Marathi) — mr-IN' },
 ];
 
-const BULBUL_VOICES: Record<IndicLanguageCode, { id: string; label: string }[]> = {
+const BULBUL_VOICES: Record<IndicLanguageCode, { value: string; label: string }[]> = {
   'en-IN': [
-    { id: 'shubh_en_narration', label: 'Shubh (Stage Emcee, Male)' },
-    { id: 'simran_en_narration', label: 'Simran (Stage Host, Female)' },
-    { id: 'aditi_en_stories', label: 'Aditi (Clear Narration, Female)' },
-    { id: 'ashwin_en_sports', label: 'Ashwin (Energetic Intro, Male)' },
-    { id: 'aparna_en_companion', label: 'Aparna (Warm Companion, Female)' },
+    { value: 'shubh_en_narration', label: 'Shubh (Stage Emcee, Male)' },
+    { value: 'simran_en_narration', label: 'Simran (Stage Host, Female)' },
+    { value: 'aditi_en_stories', label: 'Aditi (Clear Narration, Female)' },
+    { value: 'ashwin_en_sports', label: 'Ashwin (Energetic Intro, Male)' },
+    { value: 'aparna_en_companion', label: 'Aparna (Warm Companion, Female)' },
   ],
   'hi-IN': [
-    { id: 'simran_hi_conversation', label: 'Simran (Hindi Emcee, Female)' },
-    { id: 'shubh_hi_customer', label: 'Shubh (Hindi Formal, Male)' },
-    { id: 'aditya_hi_conversational', label: 'Aditya (Dynamic Conversational, Male)' },
-    { id: 'mohit_hi_conversational', label: 'Mohit (Broadcast Anchor, Male)' },
-    { id: 'anand_hi_news', label: 'Anand (News & Stage Anchor, Male)' },
+    { value: 'simran_hi_conversation', label: 'Simran (Hindi Emcee, Female)' },
+    { value: 'shubh_hi_customer', label: 'Shubh (Hindi Formal, Male)' },
+    { value: 'aditya_hi_conversational', label: 'Aditya (Dynamic, Male)' },
+    { value: 'mohit_hi_conversational', label: 'Mohit (Broadcast Anchor, Male)' },
+    { value: 'anand_hi_news', label: 'Anand (News & Stage, Male)' },
   ],
   'ta-IN': [
-    { id: 'gokul_ta_narration', label: 'Gokul (Tamil Stage Narration, Male)' },
-    { id: 'vijay_ta_narration', label: 'Vijay (Tamil Formal, Male)' },
-    { id: 'vetri_ta_ads', label: 'Vetri (Tamil Dynamic Intro, Male)' },
+    { value: 'gokul_ta_narration', label: 'Gokul (Tamil Narration, Male)' },
+    { value: 'vijay_ta_narration', label: 'Vijay (Tamil Formal, Male)' },
+    { value: 'vetri_ta_ads', label: 'Vetri (Tamil Intro, Male)' },
   ],
   'te-IN': [
-    { id: 'kavitha_te_conversation', label: 'Kavitha (Telugu Host, Female)' },
-    { id: 'kavitha_te_narration', label: 'Kavitha (Telugu Formal, Female)' },
-    { id: 'tarun_te_narration', label: 'Tarun (Telugu Stage Emcee, Male)' },
+    { value: 'kavitha_te_conversation', label: 'Kavitha (Telugu Host, Female)' },
+    { value: 'kavitha_te_narration', label: 'Kavitha (Telugu Formal, Female)' },
+    { value: 'tarun_te_narration', label: 'Tarun (Telugu Emcee, Male)' },
   ],
   'kn-IN': [
-    { id: 'chaitra_kn_conversation', label: 'Chaitra (Kannada Host, Female)' },
-    { id: 'chetan_kn_conversation', label: 'Chetan (Kannada Emcee, Male)' },
-    { id: 'suchitra_kn_narration', label: 'Suchitra (Kannada Narration, Female)' },
+    { value: 'chaitra_kn_conversation', label: 'Chaitra (Kannada Host, Female)' },
+    { value: 'chetan_kn_conversation', label: 'Chetan (Kannada Emcee, Male)' },
+    { value: 'suchitra_kn_narration', label: 'Suchitra (Kannada Narration, Female)' },
   ],
   'bn-IN': [
-    { id: 'roopa_bn_conversational', label: 'Roopa (Bengali Host, Female)' },
-    { id: 'bappa_bn_conversation', label: 'Bappa (Bengali Emcee, Male)' },
-    { id: 'bimal_bn_suspense', label: 'Bimal (Bengali Formal, Male)' },
+    { value: 'roopa_bn_conversational', label: 'Roopa (Bengali Host, Female)' },
+    { value: 'bappa_bn_conversation', label: 'Bappa (Bengali Emcee, Male)' },
+    { value: 'bimal_bn_suspense', label: 'Bimal (Bengali Formal, Male)' },
   ],
   'mr-IN': [
-    { id: 'ishita_mr_conversational', label: 'Ishita (Marathi Host, Female)' },
-    { id: 'mrunal_mr_narration', label: 'Mrunal (Marathi Formal, Female)' },
-    { id: 'soham_mr_narration', label: 'Soham (Marathi Stage Emcee, Male)' },
+    { value: 'ishita_mr_conversational', label: 'Ishita (Marathi Host, Female)' },
+    { value: 'mrunal_mr_narration', label: 'Mrunal (Marathi Formal, Female)' },
+    { value: 'soham_mr_narration', label: 'Soham (Marathi Emcee, Male)' },
   ],
 };
 
@@ -239,51 +254,50 @@ function buildFallbackTemplate(params: {
   }
 }
 
+function formatSeconds(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
 export function StageHostExperience() {
   const {
     projects,
     agents,
     announcements,
     sarvamSettings,
-    selectedProjectId: globalProjectId,
-    setSelectedProjectId: setGlobalProjectId,
+    selectedProjectId,
+    setSelectedProjectId,
     createAnnouncement,
     updateAnnouncement,
     approveAnnouncement,
     markAnnouncementPlayed,
     addActivityLog,
   } = useEchoFrame();
+  const { toast } = useToast();
 
   const hostAgent =
     agents.find((a) => a.role === 'stage_hosting_mc' || a.name.includes('Nova')) || agents[0];
 
   const eventProjects = useMemo(() => projects.filter((p) => p.type === 'event'), [projects]);
-  const fallbackEvent =
-    eventProjects.find((p) => p.id === globalProjectId) ||
+  const eventProject =
+    eventProjects.find((p) => p.id === selectedProjectId) ||
     eventProjects.find((p) => p.id === 'proj-bharat-2026') ||
     eventProjects[0] ||
     projects[0];
-
-  const [selectedEventId, setSelectedEventId] = useState<string>(fallbackEvent?.id || '');
-  useEffect(() => {
-    if (globalProjectId && eventProjects.some((p) => p.id === globalProjectId)) {
-      setSelectedEventId(globalProjectId);
-    }
-  }, [globalProjectId, eventProjects]);
-
-  const eventProject =
-    eventProjects.find((p) => p.id === selectedEventId) || fallbackEvent;
 
   const halls = useMemo(() => eventProject?.halls || [], [eventProject]);
   const agenda = useMemo(() => eventProject?.agenda || [], [eventProject]);
   const speakers = useMemo(() => eventProject?.speakers || [], [eventProject]);
 
-  const [selectedHallId, setSelectedHallId] = useState<string>('');
+  // Left Panel Context Selectors
+  const [selectedHallId, setSelectedHallId] = useState('');
   const [currentSessionIndex, setCurrentSessionIndex] = useState(0);
   const [announcementType, setAnnouncementType] = useState<AnnouncementType>('speaker_intro');
   const [sarvamLanguage, setSarvamLanguage] = useState<IndicLanguageCode>('hi-IN');
-  const [sarvamSpeaker, setSarvamSpeaker] = useState<string>(BULBUL_VOICES['hi-IN'][0].id);
-  const [customInstructions, setCustomInstructions] = useState('');
+  const [sarvamSpeaker, setSarvamSpeaker] = useState<string>(BULBUL_VOICES['hi-IN'][0].value);
+  const [presetsOpen, setPresetsOpen] = useState(false);
 
   const safeSessionIndex = agenda.length > 0 ? Math.min(currentSessionIndex, agenda.length - 1) : 0;
   const currentSession = agenda[safeSessionIndex] || {
@@ -318,7 +332,8 @@ export function StageHostExperience() {
       status: 'confirmed' as const,
     };
 
-  // Announcement composer state
+  // Main Panel Script Composer & History
+  const [customInstructions, setCustomInstructions] = useState('');
   const [editingAnnouncementId, setEditingAnnouncementId] = useState<string | null>(null);
   const [announcementText, setAnnouncementText] = useState<string>(() =>
     buildFallbackTemplate({
@@ -333,29 +348,31 @@ export function StageHostExperience() {
   );
   const [isAiGenerating, setIsAiGenerating] = useState(false);
   const [aiGenMeta, setAiGenMeta] = useState<string | null>(null);
+  const [queueFilter, setQueueFilter] = useState<'all' | 'draft' | 'approved' | 'played'>('all');
 
-  // Audio synthesis & playback state (Browser Audio Preview / PA Handoff)
+  // Audio & PA Panel State (Real <audio> element + currentTime/duration)
   const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [playbackState, setPlaybackState] = useState<'idle' | 'playing' | 'paused'>('idle');
   const [playbackTarget, setPlaybackTarget] = useState<'iem' | 'preview'>('preview');
   const [activeAudioAnnId, setActiveAudioAnnId] = useState<string | null>(null);
   const [activeAudioDataUri, setActiveAudioDataUri] = useState<string | null>(null);
+  const [audioCurrentTime, setAudioCurrentTime] = useState(0);
+  const [audioDuration, setAudioDuration] = useState(0);
   const [audioStatusMsg, setAudioStatusMsg] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [queueFilter, setQueueFilter] = useState<'all' | 'draft' | 'approved' | 'played'>('all');
+  const [cachedAudioUris, setCachedAudioUris] = useState<Record<string, string>>({});
 
-  // Hardware Mic I/O & IEM Monitor state
+  // Mic I/O & IEM Rehearsal
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([]);
-  const [selectedInputDeviceId, setSelectedInputDeviceId] = useState<string>('');
+  const [selectedInputDeviceId, setSelectedInputDeviceId] = useState('');
   const [isMicConnected, setIsMicConnected] = useState(false);
   const [isMicMonitoring, setIsMicMonitoring] = useState(false);
-  const [micVolumeLevel, setMicVolumeLevel] = useState<number>(0);
+  const [micVolumeLevel, setMicVolumeLevel] = useState(0);
   const [isInEarMonitorEnabled, setIsInEarMonitorEnabled] = useState(true);
   const [iemStatusMsg, setIemStatusMsg] = useState<string | null>(null);
 
-  const [cachedAudioUris, setCachedAudioUris] = useState<Record<string, string>>({});
   const audioCache = useRef<Map<string, string>>(new Map());
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -366,8 +383,16 @@ export function StageHostExperience() {
     [announcements, eventProject?.id]
   );
 
-  const pendingOrApprovedAnnouncements = useMemo(
-    () => projectAnnouncements.filter((a) => a.status === 'draft' || a.status === 'approved'),
+  const draftCount = useMemo(
+    () => projectAnnouncements.filter((a) => a.status === 'draft').length,
+    [projectAnnouncements]
+  );
+  const approvedCount = useMemo(
+    () => projectAnnouncements.filter((a) => a.status === 'approved').length,
+    [projectAnnouncements]
+  );
+  const playedCount = useMemo(
+    () => projectAnnouncements.filter((a) => a.status === 'played').length,
     [projectAnnouncements]
   );
 
@@ -378,17 +403,18 @@ export function StageHostExperience() {
 
   const stopAudio = useCallback(() => {
     speechService.stopSpeaking();
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.currentTime = 0;
+    if (audioElRef.current) {
+      audioElRef.current.pause();
+      audioElRef.current.currentTime = 0;
     }
+    setAudioCurrentTime(0);
     setPlaybackState('idle');
     setActiveAudioAnnId(null);
   }, []);
 
   const pauseAudio = useCallback(() => {
-    if (audioRef.current && !audioRef.current.paused) {
-      audioRef.current.pause();
+    if (audioElRef.current && !audioElRef.current.paused) {
+      audioElRef.current.pause();
       setPlaybackState('paused');
       setAudioStatusMsg('Paused browser audio preview.');
     } else {
@@ -397,32 +423,32 @@ export function StageHostExperience() {
     }
   }, []);
 
-  const resumeOrReplayAudio = useCallback(async () => {
-    if (audioRef.current && playbackState === 'paused') {
+  const playOrResumeAudio = useCallback(async () => {
+    const el = audioElRef.current;
+    if (el && activeAudioDataUri) {
       try {
-        await audioRef.current.play();
+        if (playbackState === 'idle') {
+          el.currentTime = 0;
+        }
+        await el.play();
         setPlaybackState('playing');
-        setAudioStatusMsg('Playing Browser Audio Preview (Ready for External PA Handoff).');
+        setAudioStatusMsg(
+          playbackTarget === 'iem'
+            ? 'Rehearsing Sarvam Bulbul audio in IEM earphones.'
+            : 'Playing Browser Audio Preview (Ready for External PA Handoff).'
+        );
         return;
       } catch {
-        // fall through
+        setAudioStatusMsg('Browser blocked audio playback — click Play again.');
       }
     }
-    if (activeAudioDataUri) {
-      const audio = new Audio(activeAudioDataUri);
-      audioRef.current = audio;
-      setPlaybackState('playing');
-      audio.onended = () => {
-        setPlaybackState('idle');
-        setAudioStatusMsg('Playback finished. Ready for External PA Handoff.');
-      };
-      audio.onerror = () => {
-        setPlaybackState('idle');
-        setAudioStatusMsg('Browser audio playback failed.');
-      };
-      await audio.play();
-    }
-  }, [playbackState, activeAudioDataUri]);
+  }, [activeAudioDataUri, playbackState, playbackTarget]);
+
+  const handleSeekAudio = (nextTime: number) => {
+    if (!audioElRef.current) return;
+    audioElRef.current.currentTime = nextTime;
+    setAudioCurrentTime(nextTime);
+  };
 
   // Enumerate Microphone devices
   useEffect(() => {
@@ -436,10 +462,10 @@ export function StageHostExperience() {
           setSelectedInputDeviceId(inputs[0].deviceId || 'default');
         }
       } catch {
-        // ignore permission-not-granted yet
+        // ignore permission not yet granted
       }
     };
-    fetchDevices();
+    void fetchDevices();
     navigator.mediaDevices.addEventListener('devicechange', fetchDevices);
     return () => navigator.mediaDevices.removeEventListener('devicechange', fetchDevices);
   }, [selectedInputDeviceId]);
@@ -462,14 +488,17 @@ export function StageHostExperience() {
         await audioContextRef.current.close();
       }
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: selectedInputDeviceId && selectedInputDeviceId !== 'default'
-          ? { deviceId: { exact: selectedInputDeviceId } }
-          : true,
+        audio:
+          selectedInputDeviceId && selectedInputDeviceId !== 'default'
+            ? { deviceId: { exact: selectedInputDeviceId } }
+            : true,
       });
       micStreamRef.current = stream;
       setIsMicConnected(true);
 
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
       audioContextRef.current = ctx;
       const source = ctx.createMediaStreamSource(stream);
@@ -498,7 +527,8 @@ export function StageHostExperience() {
           projectId: eventProject.id,
           projectTitle: eventProject.title,
           type: 'agent_sync',
-          message: 'Stage Host microphone input connected and VU meter calibrated for IEM rehearsal.',
+          message:
+            'Stage Host microphone input connected and VU meter calibrated for IEM rehearsal.',
         });
       }
     } catch (err: unknown) {
@@ -524,9 +554,11 @@ export function StageHostExperience() {
   };
 
   const handleTestEarphoneAudio = () => {
-    setIemStatusMsg('Testing In-Ear Monitor (IEM) stereo channel...');
+    setIemStatusMsg('Testing In-Ear Monitor (IEM) stereo channel…');
     try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
       const osc1 = ctx.createOscillator();
       const osc2 = ctx.createOscillator();
@@ -566,7 +598,7 @@ export function StageHostExperience() {
   const handleLanguageChange = (newLang: IndicLanguageCode) => {
     setSarvamLanguage(newLang);
     const voices = BULBUL_VOICES[newLang] || BULBUL_VOICES['en-IN'];
-    setSarvamSpeaker(voices[0].id);
+    setSarvamSpeaker(voices[0].value);
   };
 
   const handleGenerateAiScript = async () => {
@@ -593,7 +625,9 @@ export function StageHostExperience() {
       if (res.ok && data.success && data.script) {
         setAnnouncementText(data.script);
         setAiGenMeta(
-          `${data.provider === 'sarvam_ai' ? 'Sarvam 105B' : 'Template Engine'} • ~${data.estimatedDurationSeconds || 25}s`
+          `${data.provider === 'sarvam_ai' ? 'Sarvam 105B' : 'Template Engine'} · ~${
+            data.estimatedDurationSeconds || 25
+          }s`
         );
       } else {
         throw new Error(data.error || 'Fallback to template');
@@ -621,10 +655,12 @@ export function StageHostExperience() {
     voiceId: string;
     target: 'iem' | 'preview';
     announcementId?: string | null;
+    autoPlay?: boolean;
   }) => {
     const cleanText = opts.text.trim();
     if (!cleanText) return;
 
+    const shouldPlay = opts.autoPlay !== false;
     stopAudio();
     setPlaybackTarget(opts.target);
     setActiveAudioAnnId(opts.announcementId || null);
@@ -633,28 +669,28 @@ export function StageHostExperience() {
     const cachedUri = audioCache.current.get(cacheKey);
     if (cachedUri) {
       setActiveAudioDataUri(cachedUri);
-      const audio = new Audio(cachedUri);
-      audioRef.current = audio;
-      setPlaybackState('playing');
-      setAudioStatusMsg(
-        opts.target === 'iem'
-          ? 'Rehearsing cached Sarvam Bulbul audio in IEM earphones.'
-          : 'Playing Browser Audio Preview (Ready for External PA Handoff).'
-      );
-      audio.onended = () => {
-        setPlaybackState('idle');
-        setAudioStatusMsg('Browser Audio Preview finished — Ready for External PA Handoff.');
-      };
-      audio.onerror = () => {
-        setPlaybackState('idle');
-        setAudioStatusMsg('Browser audio playback error.');
-      };
-      await audio.play();
+      setAudioDuration(0);
+      setAudioCurrentTime(0);
+      if (shouldPlay && audioElRef.current) {
+        audioElRef.current.src = cachedUri;
+        audioElRef.current.load();
+        try {
+          await audioElRef.current.play();
+          setPlaybackState('playing');
+          setAudioStatusMsg(
+            opts.target === 'iem'
+              ? 'Rehearsing cached Sarvam Bulbul audio in IEM earphones.'
+              : 'Playing Browser Audio Preview (Ready for External PA Handoff).'
+          );
+        } catch {
+          setAudioStatusMsg('Cached Bulbul WAV ready — click Play to listen.');
+        }
+      }
       return;
     }
 
     setIsSynthesizing(true);
-    setAudioStatusMsg(`Synthesizing Sarvam Bulbul TTS (${opts.language} / ${opts.voiceId})...`);
+    setAudioStatusMsg(`Synthesizing Sarvam Bulbul TTS (${opts.language} · ${opts.voiceId})…`);
 
     try {
       const res = await fetch('/api/sarvam/tts', {
@@ -674,46 +710,55 @@ export function StageHostExperience() {
         audioCache.current.set(cacheKey, data.audioDataUri);
         setCachedAudioUris((prev) => ({ ...prev, [cacheKey]: data.audioDataUri }));
         setActiveAudioDataUri(data.audioDataUri);
-        const audio = new Audio(data.audioDataUri);
-        audioRef.current = audio;
-        setPlaybackState('playing');
-        setAudioStatusMsg(
-          opts.target === 'iem'
-            ? 'Rehearsing Sarvam Bulbul TTS in IEM earphones.'
-            : 'Playing Browser Audio Preview (Ready for External PA Handoff — download WAV or route line-out).'
-        );
-        audio.onended = () => {
-          setPlaybackState('idle');
-          setAudioStatusMsg('Browser Audio Preview finished — Ready for External PA Handoff.');
-        };
-        audio.onerror = () => {
-          setPlaybackState('idle');
-          setAudioStatusMsg('Browser audio playback failed.');
-        };
-        await audio.play();
+        setAudioDuration(0);
+        setAudioCurrentTime(0);
+
+        if (audioElRef.current) {
+          audioElRef.current.src = data.audioDataUri;
+          audioElRef.current.load();
+          if (shouldPlay) {
+            await audioElRef.current.play();
+            setPlaybackState('playing');
+            setAudioStatusMsg(
+              opts.target === 'iem'
+                ? 'Rehearsing Sarvam Bulbul TTS in IEM earphones.'
+                : 'Playing Browser Audio Preview (Ready for External PA Handoff — download WAV or route line-out).'
+            );
+          } else {
+            setAudioStatusMsg('Sarvam Bulbul WAV generated — ready for preview or download.');
+          }
+        }
       } else {
         setActiveAudioDataUri(null);
-        setPlaybackState('playing');
-        setAudioStatusMsg(
-          `${data.error || 'Sarvam API key not set'} — Playing Browser Web Speech Preview (WAV export unavailable without Sarvam key).`
-        );
-        speechService.speak(cleanText, {
-          pitch: hostAgent?.voiceConfig?.pitch || 1.0,
-          rate: hostAgent?.voiceConfig?.speed || 1.0,
-          onEnd: () => {
-            setPlaybackState('idle');
-            setAudioStatusMsg('Web Speech preview finished.');
-          },
-        });
+        if (shouldPlay) {
+          setPlaybackState('playing');
+          setAudioStatusMsg(
+            `${data.error || 'Sarvam API key not configured'} — Playing Browser Web Speech Preview (WAV download unavailable without Sarvam key).`
+          );
+          speechService.speak(cleanText, {
+            pitch: hostAgent?.voiceConfig?.pitch || 1.0,
+            rate: hostAgent?.voiceConfig?.speed || 1.0,
+            onEnd: () => {
+              setPlaybackState('idle');
+              setAudioStatusMsg('Browser Web Speech preview finished.');
+            },
+          });
+        } else {
+          setAudioStatusMsg(
+            `${data.error || 'Sarvam API key not configured'} — Use Play Preview for Web Speech fallback.`
+          );
+        }
       }
     } catch {
       setActiveAudioDataUri(null);
-      setPlaybackState('playing');
-      setAudioStatusMsg('Network error reaching Sarvam TTS — Playing Browser Web Speech Preview.');
-      speechService.speak(cleanText, {
-        rate: hostAgent?.voiceConfig?.speed || 1.0,
-        onEnd: () => setPlaybackState('idle'),
-      });
+      if (shouldPlay) {
+        setPlaybackState('playing');
+        setAudioStatusMsg('Network error reaching Sarvam TTS — Playing Browser Web Speech Preview.');
+        speechService.speak(cleanText, {
+          rate: hostAgent?.voiceConfig?.speed || 1.0,
+          onEnd: () => setPlaybackState('idle'),
+        });
+      }
     } finally {
       setIsSynthesizing(false);
     }
@@ -738,11 +783,11 @@ export function StageHostExperience() {
         if (approveImmediately && existing.status === 'draft') {
           approveAnnouncement(existing.id);
         }
-        setAudioStatusMsg(
-          approveImmediately
-            ? 'Updated & approved announcement for PA handoff.'
-            : 'Saved edits to queued announcement.'
-        );
+        toast({
+          title: approveImmediately ? 'Announcement approved for PA handoff' : 'Draft updated',
+          variant: approveImmediately ? 'success' : 'info',
+          durationMs: 2500,
+        });
         return;
       }
     }
@@ -763,11 +808,13 @@ export function StageHostExperience() {
         : undefined,
     });
     setEditingAnnouncementId(created.id);
-    setAudioStatusMsg(
-      approveImmediately
-        ? 'Created and approved announcement in shared store.'
-        : 'Staged draft announcement in shared store.'
-    );
+    toast({
+      title: approveImmediately
+        ? 'Created & approved for PA handoff'
+        : 'Saved as Generated (Draft)',
+      variant: approveImmediately ? 'success' : 'info',
+      durationMs: 2500,
+    });
   };
 
   const handleLoadAnnouncement = (ann: Announcement) => {
@@ -775,7 +822,7 @@ export function StageHostExperience() {
     setEditingAnnouncementId(ann.id);
     setAnnouncementType(ann.type);
     setSarvamLanguage(ann.language);
-    setSarvamSpeaker(ann.voiceId || BULBUL_VOICES[ann.language]?.[0]?.id || 'shubh_en_narration');
+    setSarvamSpeaker(ann.voiceId || BULBUL_VOICES[ann.language]?.[0]?.value || 'shubh_en_narration');
     setAnnouncementText(ann.script);
     if (ann.hallId) setSelectedHallId(ann.hallId);
     if (ann.sessionId) {
@@ -783,18 +830,33 @@ export function StageHostExperience() {
       if (idx >= 0) setCurrentSessionIndex(idx);
     }
     const cacheKey = `${ann.language}__${ann.voiceId}__${ann.script.trim()}`;
-    setActiveAudioDataUri(audioCache.current.get(cacheKey) || null);
-    setAudioStatusMsg(`Loaded "${ann.type.replace('_', ' ')}" (${ann.hallName || 'Stage'}) into composer.`);
+    const cached = audioCache.current.get(cacheKey) || null;
+    setActiveAudioDataUri(cached);
+    setAudioDuration(0);
+    setAudioCurrentTime(0);
+    setAudioStatusMsg(
+      `Loaded ${ann.status.toUpperCase()} cue (${ann.hallName || 'Main Stage'}) into script editor.`
+    );
   };
 
   const handleCopyForPa = async (script: string, hallName?: string, id = 'composer') => {
-    const formatted = `[PA HANDOFF${hallName ? ` — ${hallName}` : ''}]\n${script}`;
+    const formatted = `[EXTERNAL PA HANDOFF CUE${hallName ? ` — ${hallName}` : ''}]\n${script}`;
     try {
       await navigator.clipboard.writeText(formatted);
       setCopiedId(id);
+      toast({
+        title: 'PA handoff cue copied',
+        description: 'Ready for external PA console / stage operator.',
+        variant: 'success',
+        durationMs: 2500,
+      });
       setTimeout(() => setCopiedId(null), 2000);
     } catch {
-      setAudioStatusMsg('Copy failed — please select and copy the script text manually.');
+      toast({
+        title: 'Copy failed',
+        description: 'Please select and copy the script text manually.',
+        variant: 'warning',
+      });
     }
   };
 
@@ -813,927 +875,1061 @@ export function StageHostExperience() {
 
   return (
     <div className="space-y-5">
-      {/* Top Console Header */}
+      {/* Hidden real <audio> element driving progress bar and playback */}
+      <audio
+        ref={audioElRef}
+        onLoadedMetadata={(e) => {
+          setAudioDuration(e.currentTarget.duration || 0);
+        }}
+        onDurationChange={(e) => {
+          setAudioDuration(e.currentTarget.duration || 0);
+        }}
+        onTimeUpdate={(e) => {
+          setAudioCurrentTime(e.currentTarget.currentTime || 0);
+        }}
+        onEnded={() => {
+          setPlaybackState('idle');
+          setAudioCurrentTime(0);
+          setAudioStatusMsg('Browser Audio Preview finished — ready for external PA handoff.');
+        }}
+        onError={() => {
+          setPlaybackState('idle');
+          setAudioStatusMsg('Browser audio playback encountered an error.');
+        }}
+        className="hidden"
+      />
+
+      {/* Console Header */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-display flex items-center gap-2" style={{ fontSize: '1.3rem' }}>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-heading flex items-center gap-2">
               <Radio className="h-5 w-5" style={{ color: 'var(--accent)' }} />
-              <span>AI Stage Host &amp; Emcee Console</span>
+              <span>Stage &amp; Announcements</span>
             </h1>
-            <span className="badge badge-accent">Host AI: {hostAgent?.name || 'Nova Thorne'}</span>
-            {pendingOrApprovedAnnouncements.length > 0 && (
-              <span className="badge badge-warning">
-                {pendingOrApprovedAnnouncements.length} Queued PA Cue(s)
-              </span>
+            <Badge variant="accent" size="sm">
+              Host: {hostAgent?.name || 'Nova Thorne'}
+            </Badge>
+            {draftCount + approvedCount > 0 && (
+              <Badge variant="warning" size="sm">
+                {draftCount} Draft · {approvedCount} Approved
+              </Badge>
             )}
           </div>
           <p className="text-body mt-1">
-            Multilingual Sarvam Bulbul TTS stage scripting, IEM rehearsal, and transparent external PA handoff for{' '}
-            <strong className="text-zinc-200">{eventProject?.title || 'Active Event'}</strong>.
+            Stage production console for{' '}
+            <strong style={{ color: 'var(--text-primary)' }}>
+              {eventProject?.title || 'Active Event'}
+            </strong>
+            . Draft, approve, synthesize Bulbul audio, rehearse on IEM, and hand off cues to PA.
           </p>
         </div>
 
-        {/* Event Selector + Honest PA Handoff Status */}
         <div className="flex flex-wrap items-center gap-2.5">
-          <select
-            aria-label="Select Event"
-            value={eventProject?.id || ''}
-            onChange={(e) => {
-              setSelectedEventId(e.target.value);
-              setGlobalProjectId(e.target.value);
-              setCurrentSessionIndex(0);
-              setSelectedHallId('');
-              setEditingAnnouncementId(null);
-            }}
-            className="rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer"
-            style={{
-              background: 'var(--bg-surface-2)',
-              color: 'var(--text-primary)',
-              border: '1px solid var(--accent-border)',
-            }}
-          >
-            {eventProjects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.title}
-              </option>
-            ))}
-          </select>
-
           <div
-            className="rounded-lg px-2.5 py-1.5 text-[11px] flex items-center gap-2"
+            className="rounded-[8px] px-3 py-1.5 flex items-center gap-2"
             style={{
               background: 'var(--bg-surface-1)',
-              border: '1px solid var(--border-subtle)',
-              color: 'var(--text-secondary)',
+              border: '1px solid var(--border-default)',
             }}
           >
-            <span
-              className="status-dot"
-              style={{
-                background:
-                  playbackState === 'playing'
-                    ? '#34d399'
-                    : isMicMonitoring
-                    ? '#f59e0b'
-                    : '#71717a',
-              }}
-            />
-            <span>
-              Output Mode:{' '}
-              <strong className="text-zinc-100">
-                {playbackState === 'playing'
+            <StatusIndicator
+              status={playbackState === 'playing' ? 'success' : isMicMonitoring ? 'warning' : 'neutral'}
+              label={
+                playbackState === 'playing'
                   ? 'Browser Audio Preview Active'
-                  : 'Browser Preview / External PA Handoff'}
-              </strong>
-            </span>
+                  : 'Browser Preview / External PA Handoff'
+              }
+              pulse={playbackState === 'playing'}
+            />
           </div>
         </div>
       </div>
 
-      {/* Explicit PA Handoff Honesty Notice */}
+      {/* Honest PA Handoff Policy Banner */}
       <div
-        className="rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+        className="rounded-[10px] px-4 py-2.5 flex items-start gap-2.5 text-xs"
         style={{
-          background: 'rgba(245, 158, 11, 0.06)',
-          border: '1px solid rgba(245, 158, 11, 0.25)',
+          background: 'var(--status-warning-bg)',
+          border: '1px solid var(--status-warning-border)',
           color: 'var(--text-secondary)',
         }}
       >
-        <div className="flex items-center gap-2">
-          <AlertTriangle className="h-4 w-4 text-amber-400 flex-shrink-0" />
-          <span>
-            <strong className="text-amber-300">PA Handoff Policy:</strong> Browser playback runs locally for IEM rehearsal and preview only — it does not automatically transmit to hardware auditorium PA speakers. Use{' '}
-            <strong className="text-zinc-200">Download WAV</strong>,{' '}
-            <strong className="text-zinc-200">Copy PA Cue</strong>, or a connected audio line-out mixer, then click{' '}
-            <strong className="text-zinc-200">Mark as Played</strong> after handoff.
-          </span>
-        </div>
+        <AlertTriangle
+          className="h-4 w-4 flex-shrink-0 mt-0.5"
+          style={{ color: 'var(--status-warning)' }}
+        />
+        <span>
+          <strong style={{ color: 'var(--status-warning)' }}>PA Handoff Policy:</strong> Audio plays locally in this browser for rehearsal and preview only — it does not transmit directly to auditorium PA hardware. Approve your script first, then use <strong>Download WAV</strong>, <strong>Copy PA Cue</strong>, or local line-out before clicking <strong>Mark as Played</strong>.
+        </span>
       </div>
 
-      {/* HARDWARE MIC I/O & IN-EAR MONITOR (IEM) SUITE */}
-      <div
-        className="rounded-xl p-4"
-        style={{
-          background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.05) 0%, rgba(24, 24, 27, 0.95) 100%)',
-          border: '1px solid var(--accent-border)',
-        }}
-      >
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          {/* Mic I/O + VU Meter */}
-          <div className="flex-1 space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Mic className={`h-4 w-4 ${isMicConnected ? 'text-emerald-400' : 'text-zinc-500'}`} />
-                <span className="text-xs font-bold text-white uppercase tracking-wider">
-                  Microphone Input &amp; VU Meter
-                </span>
-                <span className={`badge ${isMicConnected ? 'badge-accent' : 'badge-neutral'} text-[9px]`}>
-                  {isMicConnected ? 'Connected' : 'Offline'}
+      {/* 3-PANEL PRODUCTION WORKSPACE */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* LEFT PANEL (3 cols): Context Selectors & Quick Presets Accordion */}
+        <div className="lg:col-span-3 space-y-4">
+          <Card padding="sm">
+            <CardHeader
+              icon={<Layers className="h-4 w-4" style={{ color: 'var(--accent)' }} />}
+              title="Stage Context"
+              subtitle="Event, hall, session & voice"
+            />
+            <CardContent className="min-w-0">
+              <Select
+                label="Event"
+                aria-label="Select Event"
+                value={eventProject?.id || ''}
+                onChange={(e) => {
+                  setSelectedProjectId(e.target.value);
+                  setCurrentSessionIndex(0);
+                  setSelectedHallId('');
+                  setEditingAnnouncementId(null);
+                }}
+                options={eventProjects.map((p) => ({ value: p.id, label: p.title }))}
+                className="h-9 truncate whitespace-nowrap overflow-hidden text-ellipsis"
+              />
+
+              <Select
+                label="Target Hall / Zone"
+                aria-label="Select Hall"
+                value={selectedHallId}
+                onChange={(e) => setSelectedHallId(e.target.value)}
+                options={[
+                  { value: '', label: `Auto (${currentSession.stage})` },
+                  ...halls.map((h) => ({
+                    value: h.id,
+                    label: `${h.name} (${h.status})`,
+                  })),
+                  { value: 'all', label: 'All Zones / Venue-Wide PA' },
+                ]}
+                className="h-9 truncate whitespace-nowrap overflow-hidden text-ellipsis"
+              />
+
+              <Select
+                label="Session"
+                aria-label="Select Current Session"
+                value={String(safeSessionIndex)}
+                onChange={(e) => setCurrentSessionIndex(Number(e.target.value))}
+                options={
+                  agenda.length > 0
+                    ? agenda.map((item, idx) => ({
+                        value: String(idx),
+                        label: `${item.time} — ${item.title}`,
+                      }))
+                    : [{ value: '0', label: currentSession.title }]
+                }
+                className="h-9 truncate whitespace-nowrap overflow-hidden text-ellipsis"
+              />
+
+              <Select
+                label="Announcement Type"
+                aria-label="Select Announcement Type"
+                value={announcementType}
+                onChange={(e) => setAnnouncementType(e.target.value as AnnouncementType)}
+                options={ANNOUNCEMENT_TYPES}
+                className="h-9 truncate whitespace-nowrap overflow-hidden text-ellipsis"
+              />
+
+              <Select
+                label="Language (Indic)"
+                aria-label="Select Language"
+                value={sarvamLanguage}
+                onChange={(e) => handleLanguageChange(e.target.value as IndicLanguageCode)}
+                options={LANGUAGE_OPTIONS}
+                className="h-9 truncate whitespace-nowrap overflow-hidden text-ellipsis"
+              />
+
+              <Select
+                label="Sarvam Bulbul Voice"
+                aria-label="Select Sarvam Bulbul Voice"
+                value={sarvamSpeaker}
+                onChange={(e) => setSarvamSpeaker(e.target.value)}
+                options={BULBUL_VOICES[sarvamLanguage] || BULBUL_VOICES['en-IN']}
+                className="h-9 truncate whitespace-nowrap overflow-hidden text-ellipsis"
+              />
+            </CardContent>
+          </Card>
+
+          {/* Up Next Quick Cue */}
+          {nextSession && (
+            <Card padding="sm">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <Badge variant="neutral" size="sm">
+                  Up Next
+                </Badge>
+                <span className="text-[11px] font-mono" style={{ color: 'var(--text-tertiary)' }}>
+                  {nextSession.time}
                 </span>
               </div>
-              {isMicConnected && (
-                <span className="text-[11px] font-mono text-zinc-400">Signal: {micVolumeLevel}% VU</span>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              <select
-                aria-label="Audio Input Device"
-                value={selectedInputDeviceId}
-                onChange={(e) => setSelectedInputDeviceId(e.target.value)}
-                className="bg-black/50 border border-zinc-800 rounded px-2.5 py-1 text-xs text-zinc-300 max-w-xs"
+              <div className="text-xs font-semibold leading-snug" style={{ color: 'var(--text-primary)' }}>
+                {nextSession.title}
+              </div>
+              <div className="text-[11px] mt-1" style={{ color: 'var(--text-secondary)' }}>
+                {nextSession.speaker} · {nextSession.stage}
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                fullWidth
+                onClick={() => setCurrentSessionIndex((i) => Math.min(agenda.length - 1, i + 1))}
+                rightIcon={<ChevronRight className="h-3.5 w-3.5" />}
+                className="mt-3"
               >
-                {audioInputDevices.length > 0 ? (
-                  audioInputDevices.map((d, i) => (
-                    <option key={d.deviceId || i} value={d.deviceId}>
-                      {d.label || `Microphone ${i + 1}`}
-                    </option>
-                  ))
-                ) : (
-                  <option value="default">Default System Microphone / Headset</option>
-                )}
-              </select>
+                Cue Next Session
+              </Button>
+            </Card>
+          )}
 
-              {!isMicConnected ? (
-                <button onClick={connectMicrophone} className="btn-primary text-xs" style={{ padding: '4px 10px' }}>
-                  <Mic className="h-3.5 w-3.5" />
-                  <span>Connect Mic</span>
-                </button>
+          {/* Quick Presets Accordion */}
+          <Card padding="sm">
+            <button
+              type="button"
+              onClick={() => setPresetsOpen((v) => !v)}
+              aria-expanded={presetsOpen}
+              className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+            >
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+                <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  Quick Stage Presets ({STAGE_PRESETS.length})
+                </span>
+              </div>
+              {presetsOpen ? (
+                <ChevronUp className="h-4 w-4" style={{ color: 'var(--text-tertiary)' }} />
               ) : (
-                <div className="flex items-center gap-2">
-                  <button onClick={disconnectMicrophone} className="btn-secondary text-xs" style={{ padding: '4px 10px' }}>
-                    <MicOff className="h-3.5 w-3.5" />
-                    <span>Disconnect</span>
-                  </button>
-                  <button
-                    onClick={() => setIsMicMonitoring((v) => !v)}
-                    className={`px-3 py-1 rounded text-xs font-bold transition-all flex items-center gap-1.5 ${
-                      isMicMonitoring
-                        ? 'bg-amber-600 text-white'
-                        : 'bg-zinc-800 hover:bg-zinc-700 text-white border border-zinc-700'
-                    }`}
-                  >
-                    <Radio className="h-3 w-3" />
-                    <span>{isMicMonitoring ? 'Stop Local Mic Check' : 'Start Local Mic Check'}</span>
-                  </button>
-                </div>
+                <ChevronDown className="h-4 w-4" style={{ color: 'var(--text-tertiary)' }} />
               )}
-            </div>
+            </button>
 
-            <div className="flex items-center gap-2 pt-1">
-              <span className="text-[10px] font-mono text-zinc-500 w-6">VU:</span>
-              <div className="flex-1 h-2 bg-zinc-900 rounded-full overflow-hidden p-0.5 border border-zinc-800 flex gap-0.5">
-                {[...Array(20)].map((_, i) => {
-                  const step = (i + 1) * 5;
-                  const isActive = isMicConnected && micVolumeLevel >= step;
-                  const color = i < 12 ? '#10b981' : i < 16 ? '#f59e0b' : '#ef4444';
+            {presetsOpen && (
+              <div className="mt-3 space-y-2">
+                {STAGE_PRESETS.map((preset) => {
+                  const scriptText = preset.script[sarvamLanguage] || preset.script['en-IN'];
                   return (
                     <div
-                      key={i}
-                      className="flex-1 rounded-sm transition-all"
-                      style={{ background: isActive ? color : '#27272a', opacity: isActive ? 1 : 0.3 }}
-                    />
+                      key={preset.id}
+                      className="rounded-[8px] p-2.5 space-y-2"
+                      style={{
+                        background: 'var(--bg-surface-0)',
+                        border: '1px solid var(--border-subtle)',
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span
+                          className="text-xs font-semibold truncate"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {preset.title}
+                        </span>
+                        <Badge variant="neutral" size="sm">
+                          {preset.tag}
+                        </Badge>
+                      </div>
+                      <p
+                        className="text-[11px] line-clamp-2"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {scriptText}
+                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setEditingAnnouncementId(null);
+                            setAnnouncementType(preset.type);
+                            setAnnouncementText(scriptText);
+                          }}
+                        >
+                          Load Script
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() =>
+                            void synthesizeAndPlay({
+                              text: scriptText,
+                              language: sarvamLanguage,
+                              voiceId: sarvamSpeaker,
+                              target: 'iem',
+                            })
+                          }
+                          leftIcon={<Headphones className="h-3 w-3" />}
+                        >
+                          IEM
+                        </Button>
+                      </div>
+                    </div>
                   );
                 })}
               </div>
-            </div>
-          </div>
-
-          <div className="hidden lg:block w-px h-16 bg-zinc-800" />
-
-          {/* In-Ear Monitor (IEM) Rehearsal Channel */}
-          <div className="flex-1 space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Headphones className="h-4 w-4 text-emerald-400" />
-                <span className="text-xs font-bold text-white uppercase tracking-wider">
-                  In-Ear Monitor (IEM) Rehearsal
-                </span>
-                <span className="badge badge-accent text-[9px]">Local Monitor</span>
-              </div>
-              <div className="flex items-center gap-1 text-[11px] text-zinc-400 font-mono">
-                <span>IEM Loop:</span>
-                <button
-                  onClick={() => setIsInEarMonitorEnabled((v) => !v)}
-                  className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
-                    isInEarMonitorEnabled ? 'bg-emerald-500/20 text-emerald-400' : 'bg-zinc-800 text-zinc-500'
-                  }`}
-                >
-                  {isInEarMonitorEnabled ? 'ACTIVE' : 'MUTED'}
-                </button>
-              </div>
-            </div>
-            <p className="text-[11px] text-zinc-400">
-              Rehearse Sarvam Bulbul scripts privately in your headset before exporting WAV or handing off to external PA.
-            </p>
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <button
-                onClick={handleTestEarphoneAudio}
-                className="btn-secondary text-xs flex items-center gap-1.5"
-                style={{ padding: '5px 12px' }}
-              >
-                <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Test Earphone Audio</span>
-              </button>
-              {iemStatusMsg && <span className="text-xs text-emerald-400 font-medium">{iemStatusMsg}</span>}
-            </div>
-          </div>
+            )}
+          </Card>
         </div>
-      </div>
 
-      {/* Main Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Left 2 Columns: Host Controls, AI Script Composer, Soundboard */}
-        <div className="lg:col-span-2 space-y-4">
-          {/* Host Controls & AI Script Synthesizer */}
-          <div
-            className="rounded-xl p-5 space-y-4"
-            style={{ background: 'var(--bg-surface-1)', border: '1px solid var(--border-strong)' }}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="badge badge-accent font-mono uppercase text-[10px]">Stage Host Controls</span>
-                {editingAnn && (
-                  <span className="badge badge-warning font-mono text-[10px]">
-                    Editing Queue #{editingAnn.id.slice(-6)} ({editingAnn.status.toUpperCase()})
-                  </span>
-                )}
-              </div>
-              {editingAnn && (
-                <button
-                  onClick={() => setEditingAnnouncementId(null)}
-                  className="text-[11px] text-zinc-400 hover:text-white underline"
-                >
-                  Clear Linked Queue Item
-                </button>
-              )}
-            </div>
-
-            {/* Host Context Selectors */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              <div>
-                <label className="text-label mb-1 block">Target Hall / Zone</label>
-                <select
-                  aria-label="Select Hall"
-                  value={selectedHallId}
-                  onChange={(e) => setSelectedHallId(e.target.value)}
-                  className="w-full bg-black/50 border border-zinc-800 rounded-lg px-2.5 py-2 text-xs text-white"
-                >
-                  <option value="">Auto (Session Stage: {currentSession.stage})</option>
-                  {halls.map((h) => (
-                    <option key={h.id} value={h.id}>
-                      {h.name} ({h.status})
-                    </option>
-                  ))}
-                  <option value="all">All Zones / Venue-Wide PA</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="text-label mb-1 block">Current Session</label>
-                <select
-                  aria-label="Select Current Session"
-                  value={safeSessionIndex}
-                  onChange={(e) => setCurrentSessionIndex(Number(e.target.value))}
-                  className="w-full bg-black/50 border border-zinc-800 rounded-lg px-2.5 py-2 text-xs text-white"
-                >
-                  {agenda.length > 0 ? (
-                    agenda.map((item, idx) => (
-                      <option key={item.id} value={idx}>
-                        {item.time} — {item.title}
-                      </option>
-                    ))
-                  ) : (
-                    <option value={0}>{currentSession.title}</option>
-                  )}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-label mb-1 block">Announcement Type</label>
-                <select
-                  aria-label="Select Announcement Type"
-                  value={announcementType}
-                  onChange={(e) => setAnnouncementType(e.target.value as AnnouncementType)}
-                  className="w-full bg-black/50 border border-zinc-800 rounded-lg px-2.5 py-2 text-xs text-white"
-                >
-                  {ANNOUNCEMENT_TYPES.map((t) => (
-                    <option key={t.value} value={t.value}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-label mb-1 block">Language (Indic)</label>
-                <select
-                  aria-label="Select Language"
-                  value={sarvamLanguage}
-                  onChange={(e) => handleLanguageChange(e.target.value as IndicLanguageCode)}
-                  className="w-full bg-black/50 border border-zinc-800 rounded-lg px-2.5 py-2 text-xs text-white"
-                >
-                  {LANGUAGE_OPTIONS.map((lang) => (
-                    <option key={lang.code} value={lang.code}>
-                      {lang.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="text-label mb-1 block">Sarvam Bulbul Voice</label>
-                <select
-                  aria-label="Select Sarvam Bulbul Voice"
-                  value={sarvamSpeaker}
-                  onChange={(e) => setSarvamSpeaker(e.target.value)}
-                  className="w-full bg-black/50 border border-zinc-800 rounded-lg px-2.5 py-2 text-xs text-white"
-                >
-                  {(BULBUL_VOICES[sarvamLanguage] || BULBUL_VOICES['en-IN']).map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Live Session & Speaker Context Chip */}
-            <div
-              className="rounded-lg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-              style={{ background: 'var(--bg-surface-2)', border: '1px solid var(--border-subtle)' }}
-            >
-              <div className="flex items-center gap-3">
-                <div
-                  className="flex h-9 w-9 items-center justify-center rounded-full text-sm font-bold flex-shrink-0"
-                  style={{
-                    background: 'var(--accent-subtle)',
-                    color: 'var(--accent)',
-                    border: '1px solid var(--accent-border)',
-                  }}
-                >
-                  {currentSpeaker.name.charAt(0)}
-                </div>
-                <div>
-                  <div className="text-xs font-semibold text-white">
-                    {currentSession.title}{' '}
-                    <span className="font-mono text-[10px] text-emerald-400">({currentSession.status})</span>
+        {/* MAIN PANEL (5 cols): Script Composer, Approval Gate, Queued & History */}
+        <div className="lg:col-span-5 space-y-4">
+          <Card padding="md">
+            <CardHeader
+              title="Announcement Script & Approval Gate"
+              subtitle={`${currentSession.title} · ${currentSpeaker.name} · ${activeHallName}`}
+              action={
+                editingAnn ? (
+                  <div className="flex items-center gap-1.5">
+                    <Badge
+                      variant={
+                        editingAnn.status === 'played'
+                          ? 'info'
+                          : editingAnn.status === 'approved'
+                          ? 'success'
+                          : 'warning'
+                      }
+                      size="sm"
+                    >
+                      {editingAnn.status === 'draft'
+                        ? 'Generated (Draft)'
+                        : editingAnn.status === 'approved'
+                        ? 'Approved'
+                        : 'Played'}
+                    </Badge>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setEditingAnnouncementId(null)}
+                    >
+                      New
+                    </Button>
                   </div>
-                  <div className="text-[11px] text-zinc-400">
-                    {currentSpeaker.name} • {currentSession.time} • {activeHallName}
-                  </div>
-                </div>
-              </div>
-              <span className="badge badge-neutral font-mono text-[10px]">
-                Speaker: {currentSpeaker.status}
-              </span>
-            </div>
+                ) : (
+                  <Badge variant="neutral" size="sm">
+                    New Draft
+                  </Badge>
+                )
+              }
+            />
 
-            {/* Optional Custom Prompt & AI Script Generation */}
-            <div className="space-y-2">
+            <CardContent>
+              {/* AI Generation Row */}
               <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
+                <Input
                   value={customInstructions}
                   onChange={(e) => setCustomInstructions(e.target.value)}
-                  placeholder="Optional AI cue (e.g. mention 15-min Q&A or Gate 3 exit)..."
-                  className="flex-1 bg-black/40 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500"
+                  placeholder="Optional AI cue (e.g. mention 15-min Q&A or Gate 3)..."
+                  aria-label="Custom announcement instructions"
+                  containerClassName="flex-1"
                 />
-                <button
-                  onClick={handleGenerateAiScript}
-                  disabled={isAiGenerating}
-                  className="btn-primary text-xs justify-center whitespace-nowrap"
+                <Button
+                  variant="primary"
+                  size="md"
+                  onClick={() => void handleGenerateAiScript()}
+                  loading={isAiGenerating}
+                  leftIcon={<Sparkles className="h-3.5 w-3.5" />}
                 >
-                  <Sparkles className={`h-3.5 w-3.5 ${isAiGenerating ? 'animate-spin' : ''}`} />
-                  <span>{isAiGenerating ? 'Generating Script...' : 'Generate AI Script'}</span>
-                </button>
+                  {isAiGenerating ? 'Generating…' : 'Generate Announcement'}
+                </Button>
               </div>
 
-              <div className="flex items-center justify-between">
-                <label className="text-label text-[11px]">Stage Announcement Script</label>
-                <div className="flex items-center gap-3">
-                  {aiGenMeta && <span className="text-[10px] font-mono text-emerald-400">{aiGenMeta}</span>}
-                  <button
-                    onClick={() =>
-                      setAnnouncementText(
-                        buildFallbackTemplate({
-                          type: announcementType,
-                          language: sarvamLanguage,
-                          eventTitle: eventProject?.title || 'Event',
-                          hallName: activeHallName,
-                          sessionTitle: currentSession.title,
-                          speakerName: currentSession.speaker,
-                          timeSlot: currentSession.time,
-                        })
-                      )
-                    }
-                    className="text-[11px] text-zinc-400 hover:text-emerald-400 underline"
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span style={{ color: 'var(--text-tertiary)' }}>
+                  {aiGenMeta || 'Uses Sarvam 105B with deterministic offline template fallback'}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    setAnnouncementText(
+                      buildFallbackTemplate({
+                        type: announcementType,
+                        language: sarvamLanguage,
+                        eventTitle: eventProject?.title || 'Event',
+                        hallName: activeHallName,
+                        sessionTitle: currentSession.title,
+                        speakerName: currentSession.speaker,
+                        timeSlot: currentSession.time,
+                      })
+                    )
+                  }
+                >
+                  Load Template
+                </Button>
+              </div>
+
+              {/* Script Editor */}
+              <Textarea
+                label="Stage Announcement Script"
+                rows={5}
+                value={announcementText}
+                onChange={(e) => setAnnouncementText(e.target.value)}
+              />
+
+              {/* Approval Gate Controls */}
+              <div
+                className="rounded-[10px] p-3 space-y-2.5"
+                style={{
+                  background: 'var(--bg-surface-0)',
+                  border: '1px solid var(--border-subtle)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    PA Publishing Gate
+                  </span>
+                  <span style={{ color: 'var(--text-tertiary)' }}>
+                    {editingAnn
+                      ? editingAnn.status === 'draft'
+                        ? 'Approve before marking PA-ready / played'
+                        : editingAnn.status === 'approved'
+                        ? 'Approved for external PA handoff'
+                        : `Marked played (${editingAnn.playedAt || 'today'})`
+                      : 'Save as draft or approve for PA handoff'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handleSaveToQueue(false)}
+                    disabled={!announcementText.trim()}
+                    leftIcon={<Plus className="h-3.5 w-3.5" />}
                   >
-                    Load Template
-                  </button>
+                    {editingAnnouncementId ? 'Update Draft' : 'Save Draft'}
+                  </Button>
+
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => handleSaveToQueue(true)}
+                    disabled={!announcementText.trim()}
+                    leftIcon={<CheckCircle2 className="h-3.5 w-3.5" />}
+                  >
+                    Approve for PA
+                  </Button>
+
+                  {editingAnn && editingAnn.status === 'approved' && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        markAnnouncementPlayed(editingAnn.id);
+                        toast({
+                          title: 'Announcement marked as Played',
+                          variant: 'success',
+                          durationMs: 2500,
+                        });
+                      }}
+                      leftIcon={<Check className="h-3.5 w-3.5" style={{ color: 'var(--status-success)' }} />}
+                    >
+                      Mark as Played
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Queued Announcements & History */}
+          <Card padding="md">
+            <CardHeader
+              icon={<ListChecks className="h-4 w-4" style={{ color: 'var(--accent)' }} />}
+              title={`Queue & History (${projectAnnouncements.length})`}
+              subtitle="Operations proposals & stage announcements"
+            />
+            <CardContent>
+              <Tabs
+                variant="segmented"
+                size="sm"
+                value={queueFilter}
+                onChange={(id) => setQueueFilter(id as typeof queueFilter)}
+                ariaLabel="Filter announcement history"
+                items={[
+                  { id: 'all', label: 'All', badge: projectAnnouncements.length },
+                  { id: 'draft', label: 'Draft', badge: draftCount },
+                  { id: 'approved', label: 'Approved', badge: approvedCount },
+                  { id: 'played', label: 'Played', badge: playedCount },
+                ]}
+              />
+
+              {filteredQueueAnnouncements.length === 0 ? (
+                <EmptyState
+                  icon={<ListChecks className="h-5 w-5" />}
+                  title="No announcements in this state"
+                  description="Generate or save a script above, or approve an operations proposal."
+                />
+              ) : (
+                <div className="space-y-2.5 max-h-[520px] overflow-y-auto pr-1">
+                  {filteredQueueAnnouncements.map((ann) => {
+                    const cacheKey = `${ann.language}__${ann.voiceId}__${ann.script.trim()}`;
+                    const cachedUri = cachedAudioUris[cacheKey];
+                    const isThisPlaying =
+                      playbackState === 'playing' && activeAudioAnnId === ann.id;
+                    const statusVariant =
+                      ann.status === 'played'
+                        ? 'info'
+                        : ann.status === 'approved'
+                        ? 'success'
+                        : 'warning';
+                    const statusLabel =
+                      ann.status === 'draft'
+                        ? 'Generated (Draft)'
+                        : ann.status === 'approved'
+                        ? 'Approved'
+                        : 'Played';
+
+                    return (
+                      <div
+                        key={ann.id}
+                        className="rounded-[10px] p-3.5 space-y-2.5"
+                        style={{
+                          background: 'var(--bg-surface-0)',
+                          border: `1px solid ${
+                            editingAnnouncementId === ann.id
+                              ? 'var(--accent)'
+                              : 'var(--border-default)'
+                          }`,
+                        }}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge variant={statusVariant} size="sm" dot>
+                              {statusLabel}
+                            </Badge>
+                            <Badge variant="neutral" size="sm">
+                              {ann.type.replace('_', ' ')}
+                            </Badge>
+                            <span className="text-[11px] font-mono" style={{ color: 'var(--accent)' }}>
+                              {ann.hallName || 'Main Stage'} · {ann.language}
+                            </span>
+                            {ann.sourceProposalId && (
+                              <Badge variant="info" size="sm">
+                                From Ops
+                              </Badge>
+                            )}
+                          </div>
+                          <span
+                            className="text-[11px] font-mono"
+                            style={{ color: 'var(--text-tertiary)' }}
+                          >
+                            {ann.playedAt
+                              ? `Played ${ann.playedAt}`
+                              : ann.approvedAt
+                              ? `Approved ${ann.approvedAt}`
+                              : ann.createdAt}
+                          </span>
+                        </div>
+
+                        {ann.sessionTitle && (
+                          <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                            Session:{' '}
+                            <strong style={{ color: 'var(--text-primary)' }}>
+                              {ann.sessionTitle}
+                            </strong>
+                          </div>
+                        )}
+
+                        <p
+                          className="text-xs leading-relaxed whitespace-pre-line rounded-[8px] p-2.5"
+                          style={{
+                            background: 'var(--bg-surface-1)',
+                            border: '1px solid var(--border-subtle)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          {ann.script}
+                        </p>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => handleLoadAnnouncement(ann)}
+                              leftIcon={<Edit3 className="h-3 w-3" />}
+                            >
+                              Edit
+                            </Button>
+
+                            {isThisPlaying ? (
+                              <Button
+                                variant="danger"
+                                size="sm"
+                                onClick={stopAudio}
+                                leftIcon={<Square className="h-3 w-3" />}
+                              >
+                                Stop
+                              </Button>
+                            ) : (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() =>
+                                  void synthesizeAndPlay({
+                                    text: ann.script,
+                                    language: ann.language,
+                                    voiceId: ann.voiceId,
+                                    target: 'preview',
+                                    announcementId: ann.id,
+                                  })
+                                }
+                                leftIcon={<Play className="h-3 w-3" style={{ color: 'var(--accent)' }} />}
+                              >
+                                Preview
+                              </Button>
+                            )}
+
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => void handleCopyForPa(ann.script, ann.hallName, ann.id)}
+                              leftIcon={
+                                copiedId === ann.id ? (
+                                  <Check className="h-3 w-3" style={{ color: 'var(--status-success)' }} />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )
+                              }
+                            >
+                              {copiedId === ann.id ? 'Copied' : 'PA Cue'}
+                            </Button>
+
+                            {cachedUri && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => handleDownloadWav(cachedUri, `pa-${ann.id}`)}
+                                leftIcon={<Download className="h-3 w-3" />}
+                              >
+                                WAV
+                              </Button>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            {ann.status === 'draft' && (
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                onClick={() => {
+                                  approveAnnouncement(ann.id);
+                                  toast({ title: 'Announcement approved', variant: 'success' });
+                                }}
+                                leftIcon={<CheckCircle2 className="h-3 w-3" />}
+                              >
+                                Approve
+                              </Button>
+                            )}
+                            {ann.status === 'approved' && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => {
+                                  markAnnouncementPlayed(ann.id);
+                                  toast({ title: 'Marked as Played', variant: 'success' });
+                                }}
+                                leftIcon={<Check className="h-3 w-3" />}
+                              >
+                                Mark Played
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* RIGHT PANEL (4 cols): Audio & PA Handoff + Mic/IEM + Run-of-Show */}
+        <div className="lg:col-span-4 space-y-4">
+          {/* Bulbul Audio Synthesis & PA Handoff */}
+          <Card padding="md">
+            <CardHeader
+              icon={<Volume2 className="h-4 w-4" style={{ color: 'var(--accent)' }} />}
+              title="Audio & PA Handoff"
+              subtitle="Sarvam Bulbul TTS preview & WAV export"
+              action={
+                <Badge
+                  variant={playbackState === 'playing' ? 'success' : 'neutral'}
+                  size="sm"
+                  dot
+                >
+                  {playbackState === 'playing'
+                    ? 'Playing'
+                    : playbackState === 'paused'
+                    ? 'Paused'
+                    : 'Ready'}
+                </Badge>
+              }
+            />
+            <CardContent>
+              {/* Generate / Rehearse Buttons */}
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="primary"
+                  size="md"
+                  loading={isSynthesizing && playbackTarget === 'preview'}
+                  disabled={isSynthesizing || !announcementText.trim()}
+                  onClick={() =>
+                    void synthesizeAndPlay({
+                      text: announcementText,
+                      language: sarvamLanguage,
+                      voiceId: sarvamSpeaker,
+                      target: 'preview',
+                      announcementId: editingAnnouncementId,
+                    })
+                  }
+                  leftIcon={<Sparkles className="h-3.5 w-3.5" />}
+                  className="flex-1 whitespace-nowrap shrink-0"
+                >
+                  Generate Bulbul Audio
+                </Button>
+
+                <Button
+                  variant="secondary"
+                  size="md"
+                  loading={isSynthesizing && playbackTarget === 'iem'}
+                  disabled={isSynthesizing || !announcementText.trim()}
+                  onClick={() =>
+                    void synthesizeAndPlay({
+                      text: announcementText,
+                      language: sarvamLanguage,
+                      voiceId: sarvamSpeaker,
+                      target: 'iem',
+                      announcementId: editingAnnouncementId,
+                    })
+                  }
+                  leftIcon={<Headphones className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />}
+                  className="whitespace-nowrap shrink-0"
+                >
+                  Rehearse (IEM)
+                </Button>
+              </div>
+
+              {/* Real <audio> Progress Bar & Transport Controls */}
+              <div
+                className="rounded-[10px] p-3 space-y-2.5"
+                style={{
+                  background: 'var(--bg-surface-0)',
+                  border: '1px solid var(--border-subtle)',
+                }}
+              >
+                <div className="flex items-center justify-between text-xs font-mono">
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    {activeAudioDataUri ? 'Bulbul WAV Loaded' : 'Browser Preview Ready'}
+                  </span>
+                  <span className="tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                    {formatSeconds(audioCurrentTime)} / {formatSeconds(audioDuration)}
+                  </span>
+                </div>
+
+                <input
+                  type="range"
+                  min={0}
+                  max={audioDuration > 0 ? audioDuration : 1}
+                  step={0.1}
+                  value={Math.min(audioCurrentTime, audioDuration > 0 ? audioDuration : 1)}
+                  onChange={(e) => handleSeekAudio(parseFloat(e.target.value))}
+                  disabled={!activeAudioDataUri || audioDuration <= 0}
+                  aria-label="Audio playback progress"
+                  className="w-full"
+                  style={{ accentColor: 'var(--accent)' }}
+                />
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      activeAudioDataUri
+                        ? void playOrResumeAudio()
+                        : void synthesizeAndPlay({
+                            text: announcementText,
+                            language: sarvamLanguage,
+                            voiceId: sarvamSpeaker,
+                            target: 'preview',
+                            announcementId: editingAnnouncementId,
+                          })
+                    }
+                    disabled={playbackState === 'playing' || !announcementText.trim()}
+                    leftIcon={<Play className="h-3.5 w-3.5" />}
+                  >
+                    Play
+                  </Button>
+
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={pauseAudio}
+                    disabled={playbackState !== 'playing'}
+                    leftIcon={<Pause className="h-3.5 w-3.5" />}
+                  >
+                    Pause
+                  </Button>
+
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={stopAudio}
+                    disabled={playbackState === 'idle'}
+                    leftIcon={<Square className="h-3.5 w-3.5" />}
+                  >
+                    Stop
+                  </Button>
+
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      if (audioElRef.current && activeAudioDataUri) {
+                        audioElRef.current.currentTime = 0;
+                        void playOrResumeAudio();
+                      }
+                    }}
+                    disabled={!activeAudioDataUri}
+                    leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
+                  >
+                    Replay
+                  </Button>
                 </div>
               </div>
 
-              <textarea
-                value={announcementText}
-                onChange={(e) => setAnnouncementText(e.target.value)}
-                rows={4}
-                className="w-full bg-black/40 border border-zinc-800 rounded-lg p-3 text-xs text-white focus:outline-none focus:border-emerald-500 leading-relaxed"
-              />
-
               {audioStatusMsg && (
-                <div className="rounded-lg px-3 py-2 text-[11px] font-mono bg-black/40 border border-zinc-800 text-emerald-300">
+                <div
+                  className="rounded-[8px] px-3 py-2 text-xs font-mono"
+                  style={{
+                    background: 'var(--bg-surface-0)',
+                    border: '1px solid var(--border-subtle)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
                   {audioStatusMsg}
                 </div>
               )}
 
-              {/* Playback, Synthesis, Queue & PA Handoff Action Row */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    onClick={() =>
-                      synthesizeAndPlay({
-                        text: announcementText,
-                        language: sarvamLanguage,
-                        voiceId: sarvamSpeaker,
-                        target: 'iem',
-                        announcementId: editingAnnouncementId,
-                      })
-                    }
-                    disabled={isSynthesizing || !announcementText.trim()}
-                    className="btn-secondary text-xs"
-                  >
-                    <Headphones className="h-3.5 w-3.5 text-emerald-400" />
-                    <span>{isSynthesizing && playbackTarget === 'iem' ? 'Synthesizing...' : 'Rehearse (IEM)'}</span>
-                  </button>
-
-                  <button
-                    onClick={() =>
-                      synthesizeAndPlay({
-                        text: announcementText,
-                        language: sarvamLanguage,
-                        voiceId: sarvamSpeaker,
-                        target: 'preview',
-                        announcementId: editingAnnouncementId,
-                      })
-                    }
-                    disabled={isSynthesizing || !announcementText.trim()}
-                    className="btn-primary text-xs"
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    <span>
-                      {isSynthesizing && playbackTarget === 'preview'
-                        ? 'Synthesizing...'
-                        : 'Browser Audio Preview'}
-                    </span>
-                  </button>
-
-                  {playbackState === 'playing' && (
-                    <button onClick={pauseAudio} className="btn-secondary text-xs">
-                      <Pause className="h-3.5 w-3.5 text-amber-400" />
-                      <span>Pause</span>
-                    </button>
-                  )}
-                  {playbackState === 'paused' && (
-                    <button onClick={resumeOrReplayAudio} className="btn-secondary text-xs">
-                      <Play className="h-3.5 w-3.5 text-emerald-400" />
-                      <span>Resume</span>
-                    </button>
-                  )}
-                  {playbackState !== 'idle' && (
-                    <button onClick={stopAudio} className="btn-secondary text-xs">
-                      <Square className="h-3.5 w-3.5 text-rose-400" />
-                      <span>Stop</span>
-                    </button>
-                  )}
-                  {activeAudioDataUri && playbackState === 'idle' && (
-                    <button onClick={resumeOrReplayAudio} className="btn-secondary text-xs">
-                      <RotateCcw className="h-3.5 w-3.5 text-emerald-400" />
-                      <span>Replay</span>
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    onClick={() => handleCopyForPa(announcementText, activeHallName, 'composer')}
-                    className="btn-secondary text-xs"
-                  >
-                    {copiedId === 'composer' ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+              {/* Export & PA Handoff Actions */}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() =>
+                    void handleCopyForPa(announcementText, activeHallName, 'composer')
+                  }
+                  leftIcon={
+                    copiedId === 'composer' ? (
+                      <Check className="h-3.5 w-3.5" style={{ color: 'var(--status-success)' }} />
                     ) : (
                       <Copy className="h-3.5 w-3.5" />
-                    )}
-                    <span>{copiedId === 'composer' ? 'Copied for PA' : 'Copy PA Cue'}</span>
-                  </button>
+                    )
+                  }
+                  className="flex-1"
+                >
+                  {copiedId === 'composer' ? 'Copied PA Cue' : 'Copy PA Handoff Cue'}
+                </Button>
 
-                  {activeAudioDataUri && (
-                    <button
-                      onClick={() => handleDownloadWav(activeAudioDataUri, `pa-${announcementType}`)}
-                      className="btn-secondary text-xs border-emerald-500/40 text-emerald-300"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      <span>Download WAV</span>
-                    </button>
-                  )}
-
-                  <button
-                    onClick={() => handleSaveToQueue(false)}
-                    disabled={!announcementText.trim()}
-                    className="btn-secondary text-xs"
+                {activeAudioDataUri && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() =>
+                      handleDownloadWav(activeAudioDataUri, `pa-${announcementType}`)
+                    }
+                    leftIcon={<Download className="h-3.5 w-3.5" />}
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>{editingAnnouncementId ? 'Update Draft' : 'Save Draft'}</span>
-                  </button>
+                    Download WAV
+                  </Button>
+                )}
+              </div>
+            </CardContent>
+          </Card>
 
-                  <button
-                    onClick={() => handleSaveToQueue(true)}
-                    disabled={!announcementText.trim()}
-                    className="btn-secondary text-xs text-emerald-300 border-emerald-500/40"
+          {/* Hardware Mic I/O + VU Meter + IEM Check */}
+          <Card padding="md">
+            <CardHeader
+              icon={<Mic className="h-4 w-4" style={{ color: 'var(--accent)' }} />}
+              title="Mic I/O & IEM Check"
+              subtitle="Local stage booth rehearsal"
+              action={
+                <Badge variant={isMicConnected ? 'success' : 'neutral'} size="sm" dot>
+                  {isMicConnected ? 'Mic Connected' : 'Offline'}
+                </Badge>
+              }
+            />
+            <CardContent>
+              <Select
+                aria-label="Audio Input Device"
+                value={selectedInputDeviceId}
+                onChange={(e) => setSelectedInputDeviceId(e.target.value)}
+                options={
+                  audioInputDevices.length > 0
+                    ? audioInputDevices.map((d, i) => ({
+                        value: d.deviceId || `mic-${i}`,
+                        label: d.label || `Microphone ${i + 1}`,
+                      }))
+                    : [{ value: 'default', label: 'Default System Microphone' }]
+                }
+                className="h-9 truncate whitespace-nowrap overflow-hidden text-ellipsis"
+              />
+
+              <div className="flex flex-wrap items-center gap-2">
+                {!isMicConnected ? (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => void connectMicrophone()}
+                    leftIcon={<Mic className="h-3.5 w-3.5" />}
                   >
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                    <span>Approve for PA Handoff</span>
-                  </button>
-
-                  {editingAnn && editingAnn.status !== 'played' && (
-                    <button
-                      onClick={() => markAnnouncementPlayed(editingAnn.id)}
-                      className="btn-primary text-xs"
+                    Connect Mic
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={disconnectMicrophone}
+                      leftIcon={<MicOff className="h-3.5 w-3.5" />}
                     >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      <span>Mark as Played</span>
-                    </button>
-                  )}
+                      Disconnect
+                    </Button>
+                    <Button
+                      variant={isMicMonitoring ? 'danger' : 'secondary'}
+                      size="sm"
+                      onClick={() => setIsMicMonitoring((v) => !v)}
+                      leftIcon={<Radio className="h-3.5 w-3.5" />}
+                    >
+                      {isMicMonitoring ? 'Stop Mic Check' : 'Start Mic Check'}
+                    </Button>
+                  </>
+                )}
+              </div>
+
+              {/* 20-segment VU Meter */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-mono">
+                  <span style={{ color: 'var(--text-tertiary)' }}>VU Level</span>
+                  <span style={{ color: 'var(--text-secondary)' }}>{micVolumeLevel}%</span>
+                </div>
+                <div
+                  className="h-2.5 rounded-full p-0.5 flex gap-0.5"
+                  style={{
+                    background: 'var(--bg-surface-0)',
+                    border: '1px solid var(--border-default)',
+                  }}
+                >
+                  {[...Array(20)].map((_, i) => {
+                    const step = (i + 1) * 5;
+                    const isActive = isMicConnected && micVolumeLevel >= step;
+                    const color =
+                      i < 12
+                        ? 'var(--status-success)'
+                        : i < 16
+                        ? 'var(--status-warning)'
+                        : 'var(--status-danger)';
+                    return (
+                      <div
+                        key={i}
+                        className="flex-1 rounded-sm transition-default"
+                        style={{
+                          background: isActive ? color : 'var(--bg-surface-3)',
+                          opacity: isActive ? 1 : 0.45,
+                        }}
+                      />
+                    );
+                  })}
                 </div>
               </div>
-            </div>
-          </div>
 
-          {/* QUEUED & PERSISTED ANNOUNCEMENTS FROM SHARED STORE */}
-          <div
-            className="rounded-xl p-5 space-y-3.5"
-            style={{ background: 'var(--bg-surface-1)', border: '1px solid var(--border-default)' }}
-          >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ListChecks className="h-4 w-4 text-emerald-400" />
-                <h3 className="text-subheading text-sm font-bold text-white">
-                  Stage Announcement Queue &amp; History ({projectAnnouncements.length})
-                </h3>
-              </div>
-
-              <div className="flex items-center gap-1">
-                {(['all', 'draft', 'approved', 'played'] as const).map((status) => (
-                  <button
-                    key={status}
-                    onClick={() => setQueueFilter(status)}
-                    className={`px-2.5 py-1 rounded text-[11px] font-medium capitalize transition-default ${
-                      queueFilter === status
-                        ? 'bg-emerald-600 text-white font-semibold'
-                        : 'bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800'
-                    }`}
+              {/* IEM Rehearsal Check */}
+              <div
+                className="pt-3 flex flex-wrap items-center justify-between gap-2"
+                style={{ borderTop: '1px solid var(--border-subtle)' }}
+              >
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleTestEarphoneAudio}
+                    leftIcon={<Headphones className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />}
                   >
-                    {status}
-                  </button>
-                ))}
-              </div>
-            </div>
+                    Test IEM Audio
+                  </Button>
+                </div>
 
-            {filteredQueueAnnouncements.length === 0 ? (
-              <div className="rounded-lg p-6 text-center text-xs text-zinc-400 bg-black/30 border border-zinc-800/80">
-                No {queueFilter === 'all' ? '' : queueFilter} announcements queued for this event yet.
+                <Button
+                  variant={isInEarMonitorEnabled ? 'primary' : 'ghost'}
+                  size="sm"
+                  onClick={() => setIsInEarMonitorEnabled((v) => !v)}
+                >
+                  IEM Loop: {isInEarMonitorEnabled ? 'ACTIVE' : 'MUTED'}
+                </Button>
               </div>
-            ) : (
-              <div className="space-y-2.5">
-                {filteredQueueAnnouncements.map((ann) => {
-                  const cacheKey = `${ann.language}__${ann.voiceId}__${ann.script.trim()}`;
-                  const cachedUri = cachedAudioUris[cacheKey];
-                  const isThisPlaying = playbackState === 'playing' && activeAudioAnnId === ann.id;
-                  const statusBadgeClass =
-                    ann.status === 'played'
-                      ? 'badge-neutral'
-                      : ann.status === 'approved'
-                      ? 'badge-accent'
-                      : 'badge-warning';
 
+              {iemStatusMsg && (
+                <p className="text-xs font-medium" style={{ color: 'var(--status-success)' }}>
+                  {iemStatusMsg}
+                </p>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Compact Master Run-of-Show */}
+          <Card padding="md">
+            <CardHeader
+              icon={<Clock className="h-4 w-4" style={{ color: 'var(--accent)' }} />}
+              title="Run-of-Show"
+              action={
+                <span className="text-[11px] font-mono" style={{ color: 'var(--text-tertiary)' }}>
+                  {agenda.length} sessions
+                </span>
+              }
+            />
+            <CardContent>
+              <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                {agenda.map((item, idx) => {
+                  const isCur = idx === safeSessionIndex;
                   return (
-                    <div
-                      key={ann.id}
-                      className="rounded-lg p-3.5 space-y-2.5 bg-zinc-900/70 border border-zinc-800"
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setCurrentSessionIndex(idx)}
+                      className="w-full text-left p-2.5 rounded-[8px] text-xs transition-default flex items-center justify-between gap-2 cursor-pointer"
+                      style={{
+                        background: isCur ? 'var(--accent-subtle)' : 'var(--bg-surface-0)',
+                        border: `1px solid ${
+                          isCur ? 'var(--accent-border)' : 'var(--border-subtle)'
+                        }`,
+                        color: 'var(--text-primary)',
+                      }}
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className={`badge ${statusBadgeClass} uppercase font-mono text-[9px]`}>
-                            {ann.status}
-                          </span>
-                          <span className="badge badge-neutral font-mono text-[9px]">
-                            {ann.type.replace('_', ' ')}
-                          </span>
-                          <span className="text-[11px] font-mono text-emerald-400">
-                            {ann.hallName || 'Main Stage'}
-                          </span>
-                          <span className="text-[10px] font-mono text-zinc-500">
-                            • {ann.language} • {ann.voiceId}
-                          </span>
-                          {ann.sourceProposalId && (
-                            <span className="badge badge-warning text-[9px]">
-                              From Ops Proposal
-                            </span>
-                          )}
-                        </div>
-                        <span className="text-[10px] font-mono text-zinc-500">
-                          {ann.playedAt
-                            ? `Played ${ann.playedAt}`
-                            : ann.approvedAt
-                            ? `Approved ${ann.approvedAt}`
-                            : `Created ${ann.createdAt}`}
-                        </span>
-                      </div>
-
-                      {ann.sessionTitle && (
-                        <div className="text-[11px] text-zinc-400">
-                          Session: <strong className="text-zinc-200">{ann.sessionTitle}</strong>
-                        </div>
-                      )}
-
-                      <p className="text-xs text-zinc-100 leading-relaxed whitespace-pre-line bg-black/30 rounded p-2.5 border border-zinc-800/80">
-                        {ann.script}
-                      </p>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            onClick={() => handleLoadAnnouncement(ann)}
-                            className="btn-secondary text-[11px]"
-                            style={{ padding: '4px 9px' }}
-                          >
-                            <Edit3 className="h-3 w-3" />
-                            <span>Load &amp; Edit</span>
-                          </button>
-
-                          {isThisPlaying ? (
-                            <button
-                              onClick={stopAudio}
-                              className="btn-secondary text-[11px] text-rose-300"
-                              style={{ padding: '4px 9px' }}
-                            >
-                              <Square className="h-3 w-3" />
-                              <span>Stop Preview</span>
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() =>
-                                synthesizeAndPlay({
-                                  text: ann.script,
-                                  language: ann.language,
-                                  voiceId: ann.voiceId,
-                                  target: 'preview',
-                                  announcementId: ann.id,
-                                })
-                              }
-                              className="btn-secondary text-[11px]"
-                              style={{ padding: '4px 9px' }}
-                            >
-                              <Play className="h-3 w-3 text-emerald-400" />
-                              <span>{ann.status === 'played' ? 'Replay Preview' : 'Play Preview'}</span>
-                            </button>
-                          )}
-
-                          <button
-                            onClick={() => handleCopyForPa(ann.script, ann.hallName, ann.id)}
-                            className="btn-secondary text-[11px]"
-                            style={{ padding: '4px 9px' }}
-                          >
-                            {copiedId === ann.id ? (
-                              <Check className="h-3 w-3 text-emerald-400" />
-                            ) : (
-                              <Copy className="h-3 w-3" />
-                            )}
-                            <span>{copiedId === ann.id ? 'Copied' : 'Copy PA Cue'}</span>
-                          </button>
-
-                          {cachedUri && (
-                            <button
-                              onClick={() => handleDownloadWav(cachedUri, `pa-${ann.id}`)}
-                              className="btn-secondary text-[11px] text-emerald-300"
-                              style={{ padding: '4px 9px' }}
-                            >
-                              <Download className="h-3 w-3" />
-                              <span>WAV</span>
-                            </button>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          {ann.status === 'draft' && (
-                            <button
-                              onClick={() => approveAnnouncement(ann.id)}
-                              className="btn-secondary text-[11px] text-amber-300 border-amber-500/30"
-                              style={{ padding: '4px 9px' }}
-                            >
-                              <CheckCircle2 className="h-3 w-3" />
-                              <span>Approve</span>
-                            </button>
-                          )}
-                          {ann.status !== 'played' && (
-                            <button
-                              onClick={() => markAnnouncementPlayed(ann.id)}
-                              className="btn-primary text-[11px]"
-                              style={{ padding: '4px 10px' }}
-                            >
-                              <CheckCircle2 className="h-3 w-3" />
-                              <span>Mark as Played</span>
-                            </button>
-                          )}
+                      <div className="min-w-0">
+                        <div className="font-semibold truncate">{item.title}</div>
+                        <div
+                          className="text-[11px] font-mono truncate"
+                          style={{ color: 'var(--text-tertiary)' }}
+                        >
+                          {item.time} · {item.stage}
                         </div>
                       </div>
-                    </div>
+                      <Badge
+                        variant={
+                          item.status === 'live'
+                            ? 'success'
+                            : item.status === 'delayed' || item.status === 'cancelled'
+                            ? 'danger'
+                            : 'neutral'
+                        }
+                        size="sm"
+                      >
+                        {item.status.toUpperCase()}
+                      </Badge>
+                    </button>
                   );
                 })}
               </div>
-            )}
-          </div>
-
-          {/* Quick Soundboard Presets */}
-          <div
-            className="rounded-xl p-5"
-            style={{ background: 'var(--bg-surface-1)', border: '1px solid var(--border-default)' }}
-          >
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <Layers className="h-4 w-4 text-emerald-400" />
-                <h3 className="text-subheading text-sm font-bold text-white">
-                  Quick Stage Presets
-                </h3>
-              </div>
-              <span className="text-[11px] text-zinc-400">Load into composer or rehearse in IEM</span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {STAGE_PRESETS.map((preset) => {
-                const scriptText = preset.script[sarvamLanguage] || preset.script['en-IN'];
-                return (
-                  <div
-                    key={preset.id}
-                    className="rounded-lg p-3 bg-zinc-900/80 border border-zinc-800 hover:border-emerald-500/40 transition-default flex flex-col justify-between"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="font-bold text-xs text-white">{preset.title}</span>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">
-                          {preset.tag}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-zinc-400 line-clamp-2 italic">&ldquo;{scriptText}&rdquo;</p>
-                    </div>
-                    <div className="mt-2.5 pt-2 border-t border-zinc-800 flex items-center justify-between">
-                      <button
-                        onClick={() => {
-                          setEditingAnnouncementId(null);
-                          setAnnouncementType(preset.type);
-                          setAnnouncementText(scriptText);
-                        }}
-                        className="text-[11px] text-emerald-400 hover:text-emerald-300 font-semibold"
-                      >
-                        Load into Composer
-                      </button>
-                      <button
-                        onClick={() =>
-                          synthesizeAndPlay({
-                            text: scriptText,
-                            language: sarvamLanguage,
-                            voiceId: sarvamSpeaker,
-                            target: 'iem',
-                          })
-                        }
-                        className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[10px] flex items-center gap-1"
-                      >
-                        <Headphones className="h-3 w-3" />
-                        <span>IEM Preview</span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
-        {/* Right Column: Up Next, Master Run-of-Show, PA Handoff Log */}
-        <div className="space-y-4">
-          {nextSession && (
-            <div
-              className="rounded-xl p-4 space-y-2.5"
-              style={{ background: 'var(--bg-surface-1)', border: '1px solid var(--border-subtle)' }}
-            >
-              <div className="flex items-center justify-between">
-                <span className="badge badge-neutral uppercase font-mono text-[9px]">Up Next</span>
-                <span className="text-[11px] font-mono text-zinc-400">{nextSession.time}</span>
-              </div>
-              <h4 className="text-xs font-bold text-white leading-snug">{nextSession.title}</h4>
-              <div className="text-[11px] text-zinc-400">
-                Speaker: <strong className="text-zinc-200">{nextSession.speaker}</strong>
-              </div>
-              <div className="text-[11px] text-zinc-400">
-                Hall: <span className="font-mono text-emerald-400">{nextSession.stage}</span>
-              </div>
-              <button
-                onClick={() => setCurrentSessionIndex((i) => Math.min(agenda.length - 1, i + 1))}
-                className="w-full btn-secondary text-xs flex items-center justify-center gap-1 mt-1"
-                style={{ padding: '6px' }}
-              >
-                <span>Cue This Session</span>
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
-
-          {/* Master Run-of-Show */}
-          <div
-            className="rounded-xl p-4 space-y-2.5"
-            style={{ background: 'var(--bg-surface-1)', border: '1px solid var(--border-subtle)' }}
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5">
-                <Clock className="h-3.5 w-3.5 text-emerald-400" />
-                <span className="text-xs font-bold text-white">Master Run-of-Show</span>
-              </div>
-              <span className="text-[10px] font-mono text-zinc-500">{agenda.length} sessions</span>
-            </div>
-
-            <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
-              {agenda.map((item, idx) => {
-                const isCur = idx === safeSessionIndex;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => setCurrentSessionIndex(idx)}
-                    className={`w-full text-left p-2 rounded-lg text-xs transition-default flex items-center justify-between ${
-                      isCur
-                        ? 'bg-emerald-950/60 border border-emerald-500/50 text-white'
-                        : 'bg-zinc-900/40 hover:bg-zinc-800 text-zinc-400'
-                    }`}
-                  >
-                    <div className="truncate pr-2">
-                      <div className="font-semibold truncate">{item.title}</div>
-                      <div className="text-[10px] text-zinc-500 font-mono truncate">
-                        {item.time} • {item.stage}
-                      </div>
-                    </div>
-                    <span
-                      className={`badge text-[9px] font-mono flex-shrink-0 ${
-                        item.status === 'live'
-                          ? 'badge-accent'
-                          : item.status === 'delayed' || item.status === 'cancelled'
-                          ? 'badge-error'
-                          : 'badge-neutral'
-                      }`}
-                    >
-                      {item.status.toUpperCase()}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Persisted Played Announcement History */}
-          <div
-            className="rounded-xl p-4 space-y-2.5"
-            style={{ background: 'var(--bg-surface-1)', border: '1px solid var(--border-subtle)' }}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-white flex items-center gap-1.5">
-                <History className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Played PA History</span>
-              </span>
-              <span className="text-[10px] font-mono text-zinc-500">
-                {projectAnnouncements.filter((a) => a.status === 'played').length} played
-              </span>
-            </div>
-
-            <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-              {projectAnnouncements.filter((a) => a.status === 'played').length === 0 ? (
-                <div className="text-[11px] text-zinc-500 p-2">No announcements marked as played yet.</div>
-              ) : (
-                projectAnnouncements
-                  .filter((a) => a.status === 'played')
-                  .map((a) => (
-                    <div
-                      key={a.id}
-                      className="p-2.5 rounded bg-black/40 border border-zinc-800/80 text-[10px] space-y-1"
-                    >
-                      <div className="flex items-center justify-between text-emerald-400 font-mono">
-                        <span>{a.hallName || 'Main Stage'}</span>
-                        <span>{a.playedAt || a.createdAt}</span>
-                      </div>
-                      <div className="text-zinc-300 line-clamp-2">{a.script}</div>
-                    </div>
-                  ))
-              )}
-            </div>
-          </div>
+            </CardContent>
+          </Card>
         </div>
       </div>
     </div>

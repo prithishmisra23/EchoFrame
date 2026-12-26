@@ -2,26 +2,27 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useEchoFrame } from '@/lib/store';
-import { 
-  Sparkles, 
-  Send, 
-  Mic, 
-  MicOff, 
-  ArrowRight, 
-  Bot, 
-  Calendar, 
-  MapPin, 
-  Users, 
-  CheckCircle2, 
-  Layers, 
-  RefreshCw,
-  PhoneCall,
+import { ConversationMessage, EventBrief } from '@/lib/types';
+import { Badge, Button, Card, StatusIndicator, useToast } from '@/components/ui';
+import {
+  ArrowRight,
+  Bot,
+  Calendar,
+  CheckCircle2,
+  ChevronRight,
   Clock,
   Globe,
-  ChevronRight,
+  Layers,
+  MapPin,
+  Mic,
   Mic2,
+  MicOff,
+  PhoneCall,
+  RefreshCw,
+  Send,
+  Sparkles,
+  Users,
 } from 'lucide-react';
-import { ConversationMessage, EventBrief } from '@/lib/types';
 
 interface QuickPrompt {
   lang: string;
@@ -33,7 +34,7 @@ const EXAMPLE_PROMPTS: QuickPrompt[] = [
   {
     lang: 'Think for Bharat',
     badge: 'BHARAT',
-    text: "Host Think for Bharat 1.0 hackathon at Bharat Mandapam with 2400 attendees, stage mic announcements, and personal AI companions for all participants.",
+    text: 'Host Think for Bharat 1.0 hackathon at Bharat Mandapam with 2400 attendees, stage mic announcements, and personal AI companions for all participants.',
   },
   {
     lang: 'English',
@@ -43,17 +44,17 @@ const EXAMPLE_PROMPTS: QuickPrompt[] = [
   {
     lang: 'हिन्दी',
     badge: 'HI',
-    text: "2 दिन का टेक फेस्ट दिल्ली में, 1000 छात्र, 15 कॉलेज, स्पॉन्सर और चीफ गेस्ट कोऑर्डिनेशन चाहिए",
+    text: '2 दिन का टेक फेस्ट दिल्ली में, 1000 छात्र, 15 कॉलेज, स्पॉन्सर और चीफ गेस्ट कोऑर्डिनेशन चाहिए',
   },
   {
     lang: 'தமிழ்',
     badge: 'TA',
-    text: "சென்னையில் 1 நாள் இசை திருவிழா, 300 பேர், 5 கலைஞர்கள், டிக்கெட் மற்றும் வரவேற்பு",
+    text: 'சென்னையில் 1 நாள் இசை திருவிழா, 300 பேர், 5 கலைஞர்கள், டிக்கெட் மற்றும் வரவேற்பு',
   },
   {
     lang: 'Podcast',
     badge: 'POD',
-    text: "Weekly AI founders podcast series: need guest technical soundcheck calls, dossier research, and post-production show notes.",
+    text: 'Weekly AI founders podcast series: need guest technical soundcheck calls, dossier research, and post-production show notes.',
   },
 ];
 
@@ -84,6 +85,11 @@ export interface EventOperatorProps {
   onStartConversation?: () => void;
 }
 
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: ArrayLike<{ 0: { transcript: string } }>;
+}
+
 interface SpeechRecognitionInstance {
   continuous: boolean;
   interimResults: boolean;
@@ -91,7 +97,7 @@ interface SpeechRecognitionInstance {
   start: () => void;
   stop: () => void;
   abort: () => void;
-  onresult: ((event: any) => void) | null;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
   onerror: (() => void) | null;
   onend: (() => void) | null;
 }
@@ -110,6 +116,7 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
     selectedProjectId,
   } = useEchoFrame();
 
+  const { toast } = useToast();
   const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0];
 
   const [inputVal, setInputVal] = useState('');
@@ -123,7 +130,6 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
 
-  // Auto-scroll to bottom of conversation
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, []);
@@ -132,7 +138,6 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
     scrollToBottom();
   }, [conversationMessages, scrollToBottom]);
 
-  // Check Web Speech API support asynchronously to prevent cascading renders
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const win = window as unknown as {
@@ -148,8 +153,8 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
       const rec = new SpeechRec();
       rec.continuous = true;
       rec.interimResults = true;
-      
-      rec.onresult = (event: any) => {
+
+      rec.onresult = (event: SpeechRecognitionEventLike) => {
         let transcript = '';
         for (let i = event.resultIndex; i < event.results.length; i++) {
           transcript += event.results[i][0].transcript;
@@ -170,12 +175,15 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
       recognitionRef.current = rec;
       return () => {
         clearTimeout(timer);
-        try { rec.abort(); } catch {}
+        try {
+          rec.abort();
+        } catch {
+          // ignore
+        }
       };
     }
   }, []);
 
-  // Auto-recover event brief if stored conversation has extracted details
   useEffect(() => {
     if (!eventBrief?.name && conversationMessages.length > 0) {
       for (const msg of [...conversationMessages].reverse()) {
@@ -196,7 +204,11 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
 
   const toggleVoiceRecording = () => {
     if (!speechSupported || !recognitionRef.current) {
-      alert('Speech recognition is not supported in this browser. Please type your message.');
+      toast({
+        title: 'Voice input unavailable',
+        description: 'Speech recognition is not supported in this browser. Type your event brief below.',
+        variant: 'warning',
+      });
       return;
     }
 
@@ -205,18 +217,22 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
       setIsRecording(false);
     } else {
       try {
-        const langCode = selectedLang === 'hi' ? 'hi-IN' : selectedLang === 'ta' ? 'ta-IN' : 'en-US';
+        const langCode =
+          selectedLang === 'hi' ? 'hi-IN' : selectedLang === 'ta' ? 'ta-IN' : 'en-US';
         recognitionRef.current.lang = langCode;
         recognitionRef.current.start();
         setIsRecording(true);
-      } catch (err) {
-        console.error('Failed to start speech recognition:', err);
+      } catch {
+        toast({
+          title: 'Microphone error',
+          description: 'Unable to start speech recognition. Check microphone permissions.',
+          variant: 'danger',
+        });
         setIsRecording(false);
       }
     }
   };
 
-  // Adjust textarea height automatically
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setInputVal(e.target.value);
     if (textareaRef.current) {
@@ -225,7 +241,6 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
     }
   };
 
-  // Send message to LLM orchestrator
   const handleSendMessage = async (textToSend?: string) => {
     const messageText = (textToSend || inputVal).trim();
     if (!messageText || isLoading) return;
@@ -272,21 +287,28 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
         throw new Error(data.error || 'Failed to communicate with event orchestrator');
       }
 
-      // Safeguard: If data.message is a raw JSON string, unpack it safely
       let cleanContent = data.message;
       let briefUpdates = data.briefUpdates;
       let agentSuggestions = data.agentSuggestions;
       let proposedTasks = data.proposedTasks;
       let readyForPlanning = data.readyForPlanning;
 
-      if (typeof cleanContent === 'string' && cleanContent.trim().startsWith('{') && cleanContent.includes('"message"')) {
+      if (
+        typeof cleanContent === 'string' &&
+        cleanContent.trim().startsWith('{') &&
+        cleanContent.includes('"message"')
+      ) {
         try {
           const innerParsed = JSON.parse(cleanContent);
           if (innerParsed.message) cleanContent = innerParsed.message;
           if (innerParsed.briefUpdates && !briefUpdates) briefUpdates = innerParsed.briefUpdates;
-          if (innerParsed.agentSuggestions && !agentSuggestions) agentSuggestions = innerParsed.agentSuggestions;
+          if (innerParsed.agentSuggestions && !agentSuggestions) {
+            agentSuggestions = innerParsed.agentSuggestions;
+          }
           if (innerParsed.proposedTasks && !proposedTasks) proposedTasks = innerParsed.proposedTasks;
-          if (innerParsed.readyForPlanning !== undefined) readyForPlanning = innerParsed.readyForPlanning;
+          if (innerParsed.readyForPlanning !== undefined) {
+            readyForPlanning = innerParsed.readyForPlanning;
+          }
         } catch {
           const msgMatch = cleanContent.match(/"message"\s*:\s*"((?:\\.|[^"\\])*)"/);
           if (msgMatch) cleanContent = msgMatch[1].replace(/\\"/g, '"').replace(/\\n/g, '\n');
@@ -297,7 +319,6 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
         }
       }
 
-      // Update brief with new extracted fields
       if (briefUpdates) {
         updateEventBrief(briefUpdates);
         setShowBriefPanel(true);
@@ -322,12 +343,12 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
       } else {
         setConversationPhase('clarifying');
       }
-    } catch (err: unknown) {
-      console.error('Orchestrator error:', err);
+    } catch {
       const fallbackMsg: ConversationMessage = {
         id: nextId('msg-ast'),
         role: 'assistant',
-        content: `I've noted that! Let's continue shaping the details. Could you tell me a bit more about the venue and dates?`,
+        content:
+          "I've noted those details. Could you share the target venue, dates, and expected attendance so I can assemble the operational brief?",
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       addConversationMessage(fallbackMsg);
@@ -337,7 +358,6 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
   };
 
   const handleLaunchOperations = async () => {
-    // Find the latest message with proposed tasks and agent suggestions
     const latestPlanMsg = [...conversationMessages]
       .reverse()
       .find((m) => m.role === 'assistant' && (m.proposedTasks || m.agentSuggestions));
@@ -355,73 +375,54 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
       updatedAt: new Date().toISOString(),
     };
 
-    await launchEventFromBrief(
+    const created = await launchEventFromBrief(
       briefToLaunch,
       latestPlanMsg?.proposedTasks,
       latestPlanMsg?.agentSuggestions
     );
+    toast({
+      title: 'Event launched into Live Operations',
+      description: `${created.title} is now active with queued operational tasks.`,
+      variant: 'success',
+    });
   };
 
-  // Find latest agent suggestions and proposed tasks from conversation
-  const latestSuggestions = [...conversationMessages]
-    .reverse()
-    .find((m) => m.agentSuggestions && m.agentSuggestions.length > 0)?.agentSuggestions || [];
+  const latestSuggestions =
+    [...conversationMessages]
+      .reverse()
+      .find((m) => m.agentSuggestions && m.agentSuggestions.length > 0)?.agentSuggestions || [];
 
-  const latestTasks = [...conversationMessages]
-    .reverse()
-    .find((m) => m.proposedTasks && m.proposedTasks.length > 0)?.proposedTasks || [];
+  const latestTasks =
+    [...conversationMessages]
+      .reverse()
+      .find((m) => m.proposedTasks && m.proposedTasks.length > 0)?.proposedTasks || [];
 
   const isBriefReady = conversationPhase === 'briefReady' || latestTasks.length > 0;
 
-  // =========================================================================
-  // VIEW 1: HERO HOME PAGE (When conversation is empty)
-  // The middle part is the home page. Clean, expansive, distraction-free.
-  // =========================================================================
   if (conversationMessages.length === 0) {
     return (
-      <div className="w-full max-w-4xl mx-auto flex flex-col items-center justify-center text-center py-6 sm:py-12 px-3 animate-in fade-in duration-300">
-        {/* Glow ambient background effect */}
-        <div 
-          className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[300px] rounded-full pointer-events-none opacity-15 blur-3xl"
-          style={{ background: 'radial-gradient(circle, var(--accent) 0%, #6366f1 70%, transparent 100%)' }}
-        />
+      <div className="w-full max-w-4xl mx-auto flex flex-col items-center text-center py-6 sm:py-10 px-2 space-y-6">
+        <div className="space-y-3 max-w-2xl">
+          <div className="flex justify-center">
+            <Badge variant="accent" size="md">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>AI Event Operator · Multilingual Planning</span>
+            </Badge>
+          </div>
 
-        {/* Emblem Bot Icon */}
-        <div
-          className="w-16 h-16 sm:w-20 sm:h-20 rounded-3xl flex items-center justify-center mb-6 shadow-2xl relative"
-          style={{
-            background: 'radial-gradient(circle at 30% 30%, #4f46e5 0%, #0f172a 100%)',
-            border: '1px solid rgba(99, 102, 241, 0.4)',
-            boxShadow: '0 10px 40px rgba(79, 70, 229, 0.25)',
-          }}
-        >
-          <Bot className="h-8 w-8 sm:h-10 sm:w-10 text-indigo-300" />
-          <span className="absolute -top-1 -right-1 flex h-4 w-4">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-            <span className="relative inline-flex rounded-full h-4 w-4 bg-emerald-500" />
-          </span>
+          <h2
+            className="text-2xl sm:text-3xl font-bold tracking-tight"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            Describe the event you want to plan
+          </h2>
+          <p className="text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            Share your conference, hackathon, festival, or podcast format in English, Hindi, or Tamil. EchoFrame drafts the operational brief, recommends specialists, and stages launch tasks.
+          </p>
         </div>
 
-        {/* Badge */}
-        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 mb-4 shadow-sm">
-          <Sparkles className="h-3.5 w-3.5 text-indigo-400 animate-pulse" />
-          <span>EchoFrame AI Event Operator</span>
-          <span className="w-1 h-1 rounded-full bg-indigo-400" />
-          <span className="text-zinc-400 text-[11px] font-normal">Multilingual Voice Operations</span>
-        </div>
-
-        {/* Headline */}
-        <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold tracking-tight text-white mb-3">
-          Tell us what you&apos;re bringing to life
-        </h1>
-        <p className="text-sm sm:text-base text-zinc-400 max-w-xl mx-auto mb-8 leading-relaxed">
-          Describe your conference, summit, festival, or podcast in your own words. EchoFrame understands the scale, drafts the operational brief, and assigns autonomous voice agents.
-        </p>
-
-        {/* Central Prominent Input Canvas */}
-        <div className="w-full max-w-2xl surface-card rounded-2xl border p-3 sm:p-4 shadow-2xl transition-all hover:border-indigo-500/40 focus-within:border-indigo-500/60 focus-within:ring-2 focus-within:ring-indigo-500/20 mb-8"
-          style={{ background: 'var(--bg-surface-1)', borderColor: isRecording ? 'var(--accent)' : 'var(--border-default)' }}
-        >
+        {/* Central Input Card */}
+        <Card padding="sm" className="w-full max-w-2xl text-left">
           <div className="relative">
             <textarea
               ref={textareaRef}
@@ -430,128 +431,141 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
-                  handleSendMessage();
+                  void handleSendMessage();
                 }
               }}
+              aria-label="Describe your event brief"
               placeholder="Tell us what you're bringing to life (English, हिन्दी, தமிழ்)..."
               rows={3}
-              className="w-full bg-transparent p-2 text-sm sm:text-base text-zinc-100 placeholder:text-zinc-500 focus:outline-none resize-none leading-relaxed"
-              style={{ minHeight: '84px' }}
+              className="w-full bg-transparent p-2 text-sm focus:outline-none resize-none leading-relaxed"
+              style={{
+                minHeight: '84px',
+                color: 'var(--text-primary)',
+              }}
             />
 
-            {/* Dictation Indicator */}
             {isRecording && (
-              <div className="absolute top-2 right-2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-red-500/20 text-red-400 text-xs font-semibold animate-pulse border border-red-500/30">
-                <span className="w-2 h-2 rounded-full bg-red-400 animate-ping" />
-                Listening...
+              <div className="mt-1 flex justify-end">
+                <Badge variant="danger" size="sm" dot>
+                  Listening...
+                </Badge>
               </div>
             )}
           </div>
 
-          {/* Action Toolbar */}
-          <div className="flex items-center justify-between pt-3 border-t border-zinc-800/80 mt-2">
-            {/* Language Selector */}
-            <div className="flex items-center gap-1 p-0.5 rounded-lg border text-xs"
-              style={{ background: 'var(--bg-surface-0)', borderColor: 'var(--border-subtle)' }}
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 pt-3 mt-2"
+            style={{ borderTop: '1px solid var(--border-subtle)' }}
+          >
+            <div
+              className="inline-flex items-center gap-1 p-0.5 rounded-[8px]"
+              style={{
+                background: 'var(--bg-surface-0)',
+                border: '1px solid var(--border-default)',
+              }}
             >
-              <Globe className="h-3 w-3 text-zinc-400 ml-1.5" />
+              <Globe className="h-3.5 w-3.5 ml-1.5" style={{ color: 'var(--text-tertiary)' }} aria-hidden="true" />
               {(['auto', 'en', 'hi', 'ta'] as const).map((lang) => (
                 <button
                   key={lang}
+                  type="button"
                   onClick={() => setSelectedLang(lang)}
-                  className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
-                    selectedLang === lang
-                      ? 'bg-zinc-800 text-white font-semibold'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
+                  className="px-2 py-1 rounded-[6px] text-[11px] font-medium transition-default cursor-pointer"
+                  style={{
+                    background: selectedLang === lang ? 'var(--bg-surface-1)' : 'transparent',
+                    color: selectedLang === lang ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    boxShadow: selectedLang === lang ? 'var(--shadow-sm)' : 'none',
+                  }}
                 >
                   {lang === 'auto' ? 'Auto' : lang === 'en' ? 'EN' : lang === 'hi' ? 'हिन्दी' : 'தமிழ்'}
                 </button>
               ))}
             </div>
 
-            {/* Mic & Send Buttons */}
             <div className="flex items-center gap-2">
               {speechSupported && (
-                <button
-                  type="button"
+                <Button
+                  variant={isRecording ? 'danger' : 'secondary'}
+                  size="sm"
                   onClick={toggleVoiceRecording}
-                  title={isRecording ? 'Stop Recording' : 'Voice Input'}
-                  className={`p-2.5 rounded-xl border transition-all ${
-                    isRecording
-                      ? 'bg-red-500/20 text-red-400 border-red-500/40 shadow-lg'
-                      : 'border-zinc-700 hover:border-zinc-500 text-zinc-400 hover:text-zinc-200 bg-zinc-900/60'
-                  }`}
+                  aria-label={isRecording ? 'Stop voice input' : 'Start voice input'}
+                  leftIcon={isRecording ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
                 >
-                  {isRecording ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                </button>
+                  {isRecording ? 'Stop' : 'Voice'}
+                </Button>
               )}
 
-              <button
-                type="button"
-                onClick={() => handleSendMessage()}
+              <Button
+                variant="primary"
+                size="sm"
                 disabled={!inputVal.trim() || isLoading}
-                className="btn-primary px-4 py-2.5 rounded-xl disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 shadow-lg"
+                onClick={() => void handleSendMessage()}
+                rightIcon={<Send className="h-3.5 w-3.5" />}
               >
-                <span>Plan Event</span>
-                <Send className="h-3.5 w-3.5" />
-              </button>
+                Plan Event
+              </Button>
             </div>
           </div>
-        </div>
+        </Card>
 
-        {/* Example Prompts Cards */}
-        <div className="w-full max-w-2xl text-left space-y-2.5">
+        {/* Active Live Event Banner + Sample Briefs */}
+        <div className="w-full max-w-2xl text-left space-y-3">
           {activeProject && (
             <div
-              className="mb-4 p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+              className="p-3 rounded-[10px] flex flex-col sm:flex-row sm:items-center justify-between gap-2"
               style={{
                 background: 'var(--bg-surface-1)',
-                borderColor: 'var(--accent-border)',
+                border: '1px solid var(--border-default)',
               }}
             >
-              <div className="flex items-center gap-2 text-xs text-zinc-200">
-                <span className="status-dot status-dot-live" />
+              <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                <StatusIndicator status="success" label="Active" pulse />
                 <span>
-                  Managing live event: <strong className="text-white">{activeProject.title}</strong>
+                  Currently managing:{' '}
+                  <strong style={{ color: 'var(--text-primary)' }}>{activeProject.title}</strong>
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setActiveTab('command')}
-                className="btn-secondary flex items-center gap-1.5 text-xs self-start sm:self-auto"
-                style={{ padding: '5px 12px' }}
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<Mic2 className="h-3.5 w-3.5" />}
+                rightIcon={<ArrowRight className="h-3 w-3" />}
+                onClick={() => setActiveTab('voice-inbox')}
               >
-                <Mic2 className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
-                <span>Live Event Command</span>
-                <ArrowRight className="h-3 w-3" />
-              </button>
+                Open Voice Inbox
+              </Button>
             </div>
           )}
-          <div className="text-[11px] font-semibold tracking-wider uppercase text-zinc-500 px-1">
-            Or click a sample brief to get started:
+
+          <div
+            className="text-[11px] font-semibold uppercase tracking-wider px-1"
+            style={{ color: 'var(--text-tertiary)' }}
+          >
+            Or select a sample brief to start:
           </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {EXAMPLE_PROMPTS.map((prompt, idx) => (
-              <button
+              <Card
                 key={idx}
-                onClick={() => handleSendMessage(prompt.text)}
-                className="p-3.5 rounded-xl border text-left transition-all hover:border-indigo-500/50 hover:bg-indigo-500/5 group relative overflow-hidden"
-                style={{
-                  background: 'var(--bg-surface-1)',
-                  borderColor: 'var(--border-subtle)',
-                }}
+                padding="sm"
+                interactive
+                onClick={() => void handleSendMessage(prompt.text)}
+                className="text-left"
               >
                 <div className="flex items-center justify-between mb-1.5">
-                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-zinc-800 text-zinc-300">
+                  <Badge variant="neutral" size="sm">
                     {prompt.badge}
-                  </span>
-                  <ArrowRight className="h-3.5 w-3.5 text-zinc-500 group-hover:text-indigo-400 transition-colors" />
+                  </Badge>
+                  <ArrowRight className="h-3.5 w-3.5" style={{ color: 'var(--text-tertiary)' }} aria-hidden="true" />
                 </div>
-                <p className="text-xs text-zinc-400 group-hover:text-zinc-300 line-clamp-2 leading-relaxed">
+                <p
+                  className="text-xs line-clamp-2 leading-relaxed"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
                   {prompt.text}
                 </p>
-              </button>
+              </Card>
             ))}
           </div>
         </div>
@@ -559,318 +573,301 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
     );
   }
 
-  // =========================================================================
-  // VIEW 2: ACTIVE CONVERSATIONAL WORKSPACE
-  // "After that the rest of bar etc. should come up"
-  // Shows multi-turn conversation, squad assignment, and live event brief drawer
-  // =========================================================================
   return (
-    <div className="max-w-6xl mx-auto h-[calc(100vh-6rem)] flex flex-col gap-4 animate-in fade-in duration-300">
-      {/* Top Header / Mode Bar */}
-      <div className="flex items-center justify-between px-2 pt-1 flex-shrink-0">
+    <div className="max-w-6xl mx-auto flex flex-col gap-4 min-h-[calc(100vh-8rem)]">
+      {/* Mode Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 flex-shrink-0">
         <div className="flex items-center gap-3">
           <div
-            className="w-9 h-9 rounded-xl flex items-center justify-center shadow-lg"
+            className="w-9 h-9 rounded-[8px] flex items-center justify-center flex-shrink-0"
             style={{
-              background: 'linear-gradient(135deg, var(--accent) 0%, #3b82f6 100%)',
+              background: 'var(--accent)',
               color: 'var(--text-inverse)',
             }}
           >
-            <Sparkles className="h-4 w-4 animate-pulse" />
+            <Sparkles className="h-4 w-4" aria-hidden="true" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-heading text-base font-bold tracking-tight">AI Event Operator</h1>
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1 animate-ping" />
-                Active Session
-              </span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                AI Event Operator
+              </h2>
+              <StatusIndicator status="success" label="Planning Session" pulse />
             </div>
-            <p className="text-caption text-xs" style={{ color: 'var(--text-tertiary)' }}>
-              Interactive planning with autonomous multi-agent coordination.
+            <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+              Interactive event brief drafting and operational task generation.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          {/* Language Selector */}
+        <div className="flex flex-wrap items-center gap-2">
           <div
-            className="flex items-center gap-1 p-1 rounded-lg border text-xs"
-            style={{ background: 'var(--bg-surface-1)', borderColor: 'var(--border-default)' }}
+            className="inline-flex items-center gap-1 p-0.5 rounded-[8px]"
+            style={{
+              background: 'var(--bg-surface-1)',
+              border: '1px solid var(--border-default)',
+            }}
           >
-            <Globe className="h-3.5 w-3.5 text-zinc-400 ml-1" />
+            <Globe className="h-3.5 w-3.5 ml-1.5" style={{ color: 'var(--text-tertiary)' }} aria-hidden="true" />
             {(['auto', 'en', 'hi', 'ta'] as const).map((lang) => (
               <button
                 key={lang}
+                type="button"
                 onClick={() => setSelectedLang(lang)}
-                className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
-                  selectedLang === lang
-                    ? 'bg-zinc-800 text-white font-semibold'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
+                className="px-2 py-1 rounded-[6px] text-[11px] font-medium transition-default cursor-pointer"
+                style={{
+                  background: selectedLang === lang ? 'var(--bg-surface-2)' : 'transparent',
+                  color: selectedLang === lang ? 'var(--text-primary)' : 'var(--text-secondary)',
+                }}
               >
                 {lang === 'auto' ? 'Auto' : lang === 'en' ? 'EN' : lang === 'hi' ? 'हिन्दी' : 'தமிழ்'}
               </button>
             ))}
           </div>
 
-          {/* Toggle Brief Panel */}
-          <button
-            onClick={() => setActiveTab('command')}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors"
-            style={{
-              background: 'var(--bg-surface-1)',
-              borderColor: 'var(--accent-border)',
-              color: 'var(--accent)',
-            }}
-            title="Jump to Sarvam AI Live Voice Command & Conflict Intelligence"
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<Mic2 className="h-3.5 w-3.5" />}
+            onClick={() => setActiveTab('voice-inbox')}
           >
-            <Mic2 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Live Event Command</span>
-          </button>
+            Voice Inbox
+          </Button>
 
           {eventBrief && (
-            <button
+            <Button
+              variant={showBriefPanel ? 'primary' : 'secondary'}
+              size="sm"
+              leftIcon={<Layers className="h-3.5 w-3.5" />}
               onClick={() => setShowBriefPanel(!showBriefPanel)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors"
-              style={{
-                background: showBriefPanel ? 'var(--accent-subtle)' : 'var(--bg-surface-1)',
-                borderColor: showBriefPanel ? 'var(--accent-border)' : 'var(--border-default)',
-                color: showBriefPanel ? 'var(--accent)' : 'var(--text-secondary)',
-              }}
             >
-              <Layers className="h-3.5 w-3.5" />
-              <span>Event Brief</span>
-            </button>
+              Event Brief
+            </Button>
           )}
         </div>
       </div>
 
       {/* Main Workspace Area */}
-      <div className="flex-1 flex gap-4 overflow-hidden">
+      <div className="flex-1 flex flex-col lg:flex-row gap-4 min-h-0">
         {/* Conversation Column */}
-        <div className="flex-1 flex flex-col surface-card overflow-hidden rounded-2xl border" style={{ borderColor: 'var(--border-default)' }}>
-          {/* Messages Feed */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
-            {conversationMessages.length === 0 ? (
-              /* Initial First-Screen Empty State */
-              <div className="h-full flex flex-col justify-center items-center text-center max-w-xl mx-auto py-8">
-                <div
-                  className="w-16 h-16 rounded-2xl flex items-center justify-center mb-6 shadow-2xl relative"
-                  style={{
-                    background: 'radial-gradient(circle at 30% 30%, #4f46e5 0%, #1e1b4b 100%)',
-                    border: '1px solid rgba(99, 102, 241, 0.3)',
-                  }}
-                >
-                  <Bot className="h-8 w-8 text-indigo-300" />
-                  <span className="absolute -top-1 -right-1 flex h-3.5 w-3.5">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-3.5 w-3.5 bg-indigo-500" />
-                  </span>
-                </div>
-
-                <h2 className="text-xl sm:text-2xl font-bold tracking-tight mb-2" style={{ color: 'var(--text-primary)' }}>
-                  Tell us what you&apos;re bringing to life
-                </h2>
-                <p className="text-sm max-w-md mx-auto mb-8" style={{ color: 'var(--text-secondary)' }}>
-                  EchoFrame understands your conference, summit, festival, or podcast, drafts the operational brief, and assigns autonomous voice agents.
-                </p>
-
-                {/* Example Prompts Carousel */}
-                <div className="w-full text-left space-y-2">
-                  <div className="text-[11px] font-semibold tracking-wider uppercase px-1" style={{ color: 'var(--text-tertiary)' }}>
-                    Try an example to get started:
+        <Card padding="none" className="flex-1 flex flex-col overflow-hidden min-h-[420px]">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+            {conversationMessages.map((msg) => (
+              <div
+                key={msg.id}
+                className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+              >
+                {msg.role === 'assistant' && (
+                  <div
+                    className="w-8 h-8 rounded-[8px] flex items-center justify-center flex-shrink-0"
+                    style={{
+                      background: 'var(--accent)',
+                      color: 'var(--text-inverse)',
+                    }}
+                  >
+                    <Bot className="h-4 w-4" aria-hidden="true" />
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {EXAMPLE_PROMPTS.map((prompt, idx) => (
-                      <button
-                        key={idx}
-                        onClick={() => handleSendMessage(prompt.text)}
-                        className="p-3 rounded-xl border text-left transition-all hover:border-indigo-500/50 hover:bg-indigo-500/5 group relative overflow-hidden"
-                        style={{
-                          background: 'var(--bg-surface-1)',
-                          borderColor: 'var(--border-subtle)',
-                        }}
-                      >
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-zinc-800 text-zinc-300">
-                            {prompt.badge}
-                          </span>
-                          <ArrowRight className="h-3 w-3 text-zinc-500 group-hover:text-indigo-400 transition-colors" />
-                        </div>
-                        <p className="text-xs line-clamp-2" style={{ color: 'var(--text-secondary)' }}>
-                          {prompt.text}
-                        </p>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              /* Conversation Messages */
-              conversationMessages.map((msg) => (
+                )}
+
                 <div
-                  key={msg.id}
-                  className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                  className="max-w-[90%] sm:max-w-[78%] rounded-[12px] p-3.5 space-y-3"
+                  style={
+                    msg.role === 'user'
+                      ? {
+                          background: 'var(--accent)',
+                          color: 'var(--text-inverse)',
+                        }
+                      : {
+                          background: 'var(--bg-surface-0)',
+                          color: 'var(--text-primary)',
+                          border: '1px solid var(--border-default)',
+                        }
+                  }
                 >
-                  {msg.role === 'assistant' && (
+                  <p className="text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap">
+                    {formatMessageContent(msg.content)}
+                  </p>
+
+                  {msg.agentSuggestions && msg.agentSuggestions.length > 0 && (
                     <div
-                      className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 text-white shadow"
-                      style={{ background: 'linear-gradient(135deg, var(--accent) 0%, #3b82f6 100%)' }}
+                      className="rounded-[10px] p-3 space-y-2"
+                      style={{
+                        background: 'var(--bg-surface-1)',
+                        border: '1px solid var(--border-subtle)',
+                      }}
                     >
-                      <Bot className="h-4 w-4" />
+                      <div
+                        className="flex items-center gap-1.5 text-xs font-semibold"
+                        style={{ color: 'var(--accent)' }}
+                      >
+                        <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Assigned Agent Squad ({msg.agentSuggestions.length})</span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {msg.agentSuggestions.map((agent, i) => (
+                          <div
+                            key={i}
+                            className="p-2 rounded-[8px] text-xs flex items-start gap-2"
+                            style={{
+                              background: 'var(--bg-surface-0)',
+                              border: '1px solid var(--border-subtle)',
+                            }}
+                          >
+                            <div
+                              className="w-5 h-5 rounded-[6px] flex items-center justify-center text-[10px] font-bold flex-shrink-0"
+                              style={{
+                                background: 'var(--accent-subtle)',
+                                color: 'var(--accent)',
+                              }}
+                            >
+                              {agent.agentName.charAt(0)}
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div
+                                className="font-semibold truncate"
+                                style={{ color: 'var(--text-primary)' }}
+                              >
+                                {agent.agentName}
+                              </div>
+                              <div
+                                className="text-[11px] line-clamp-1"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                {agent.reason}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
 
-                  <div
-                    className={`max-w-[85%] sm:max-w-[75%] rounded-2xl p-4 shadow-sm space-y-3 ${
-                      msg.role === 'user'
-                        ? 'bg-indigo-600 text-white rounded-br-none'
-                        : 'border rounded-bl-none'
-                    }`}
-                    style={{
-                      background: msg.role === 'user' ? undefined : 'var(--bg-surface-1)',
-                      borderColor: msg.role === 'user' ? undefined : 'var(--border-default)',
-                    }}
-                  >
-                    <p className="text-sm leading-relaxed whitespace-pre-wrap">
-                      {formatMessageContent(msg.content)}
-                    </p>
-
-                    {/* Agent Suggestions Card */}
-                    {msg.agentSuggestions && msg.agentSuggestions.length > 0 && (
-                      <div
-                        className="rounded-xl p-3 border space-y-2 mt-2"
-                        style={{
-                          background: 'var(--bg-surface-0)',
-                          borderColor: 'var(--border-subtle)',
-                        }}
-                      >
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-400">
-                          <Bot className="h-3.5 w-3.5" />
-                          <span>Assigned Agent Squad ({msg.agentSuggestions.length})</span>
+                  {msg.proposedTasks && msg.proposedTasks.length > 0 && (
+                    <div
+                      className="rounded-[10px] p-3 space-y-3"
+                      style={{
+                        background: 'var(--bg-surface-1)',
+                        border: '1px solid var(--border-subtle)',
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div
+                          className="flex items-center gap-1.5 text-xs font-semibold"
+                          style={{ color: 'var(--status-success)' }}
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Structured Operations Plan ({msg.proposedTasks.length} tasks)</span>
                         </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {msg.agentSuggestions.map((agent, i) => (
-                            <div
-                              key={i}
-                              className="p-2 rounded-lg border text-xs flex items-start gap-2"
-                              style={{
-                                background: 'var(--bg-surface-2)',
-                                borderColor: 'var(--border-subtle)',
-                              }}
-                            >
-                              <div className="w-5 h-5 rounded-full bg-indigo-500/20 text-indigo-400 flex items-center justify-center text-[10px] font-bold">
-                                {agent.agentName.charAt(0)}
-                              </div>
-                              <div className="flex-1 min-w-0">
-                                <div className="font-semibold text-zinc-200 truncate">{agent.agentName}</div>
-                                <div className="text-[11px] text-zinc-400 line-clamp-1">{agent.reason}</div>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
+                        <Badge variant="success" size="sm">
+                          Ready
+                        </Badge>
                       </div>
-                    )}
 
-                    {/* Proposed Tasks & Launch CTA */}
-                    {msg.proposedTasks && msg.proposedTasks.length > 0 && (
-                      <div
-                        className="rounded-xl p-3 border space-y-3 mt-2"
-                        style={{
-                          background: 'var(--bg-surface-0)',
-                          borderColor: 'var(--border-subtle)',
-                        }}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            <span>Structured Operations Plan ({msg.proposedTasks.length} tasks)</span>
-                          </div>
-                          <span className="text-[10px] text-zinc-400 uppercase tracking-wider font-semibold">
-                            Ready to Execute
-                          </span>
-                        </div>
-
-                        <div className="space-y-1.5">
-                          {msg.proposedTasks.map((t, idx) => (
-                            <div
-                              key={idx}
-                              className="p-2.5 rounded-lg border text-xs flex items-center justify-between gap-2"
-                              style={{
-                                background: 'var(--bg-surface-2)',
-                                borderColor: 'var(--border-subtle)',
-                              }}
-                            >
-                              <div className="flex items-center gap-2 min-w-0">
-                                {t.actionType === 'voice_call' ? (
-                                  <PhoneCall className="h-3.5 w-3.5 text-amber-400 flex-shrink-0" />
-                                ) : (
-                                  <Clock className="h-3.5 w-3.5 text-blue-400 flex-shrink-0" />
-                                )}
-                                <div className="truncate">
-                                  <div className="font-medium text-zinc-200 truncate">{t.title}</div>
-                                  <div className="text-[10px] text-zinc-400 truncate">{t.description}</div>
+                      <div className="space-y-1.5">
+                        {msg.proposedTasks.map((t, idx) => (
+                          <div
+                            key={idx}
+                            className="p-2.5 rounded-[8px] text-xs flex items-center justify-between gap-2"
+                            style={{
+                              background: 'var(--bg-surface-0)',
+                              border: '1px solid var(--border-subtle)',
+                            }}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              {t.actionType === 'voice_call' ? (
+                                <PhoneCall
+                                  className="h-3.5 w-3.5 flex-shrink-0"
+                                  style={{ color: 'var(--status-warning)' }}
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <Clock
+                                  className="h-3.5 w-3.5 flex-shrink-0"
+                                  style={{ color: 'var(--status-info)' }}
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <div
+                                  className="font-medium truncate"
+                                  style={{ color: 'var(--text-primary)' }}
+                                >
+                                  {t.title}
+                                </div>
+                                <div
+                                  className="text-[11px] truncate"
+                                  style={{ color: 'var(--text-secondary)' }}
+                                >
+                                  {t.description}
                                 </div>
                               </div>
-                              {t.requiresApproval && (
-                                <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20 whitespace-nowrap">
-                                  Human Approval
-                                </span>
-                              )}
                             </div>
-                          ))}
-                        </div>
-
-                        {/* Direct Launch Button */}
-                        <button
-                          onClick={handleLaunchOperations}
-                          className="w-full btn-primary flex items-center justify-center gap-2 py-2.5 shadow-lg shadow-indigo-500/20"
-                          style={{
-                            background: 'linear-gradient(135deg, var(--accent) 0%, #3b82f6 100%)',
-                          }}
-                        >
-                          <Sparkles className="h-4 w-4" />
-                          <span className="font-semibold text-sm">Approve & Launch Live Operations</span>
-                          <ArrowRight className="h-4 w-4" />
-                        </button>
+                            {t.requiresApproval && (
+                              <Badge variant="warning" size="sm" className="flex-shrink-0">
+                                Approval
+                              </Badge>
+                            )}
+                          </div>
+                        ))}
                       </div>
-                    )}
-                  </div>
+
+                      <Button
+                        variant="primary"
+                        fullWidth
+                        onClick={() => void handleLaunchOperations()}
+                        leftIcon={<Sparkles className="h-3.5 w-3.5" />}
+                        rightIcon={<ArrowRight className="h-3.5 w-3.5" />}
+                      >
+                        Approve &amp; Launch Live Operations
+                      </Button>
+                    </div>
+                  )}
                 </div>
-              ))
-            )}
+              </div>
+            ))}
 
             {isLoading && (
               <div className="flex gap-3 justify-start">
                 <div
-                  className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 text-white"
-                  style={{ background: 'linear-gradient(135deg, var(--accent) 0%, #3b82f6 100%)' }}
+                  className="w-8 h-8 rounded-[8px] flex items-center justify-center flex-shrink-0"
+                  style={{ background: 'var(--accent)', color: 'var(--text-inverse)' }}
                 >
-                  <Bot className="h-4 w-4" />
+                  <Bot className="h-4 w-4" aria-hidden="true" />
                 </div>
                 <div
-                  className="rounded-2xl rounded-bl-none p-4 border flex items-center gap-2 text-xs text-zinc-400"
-                  style={{ background: 'var(--bg-surface-1)', borderColor: 'var(--border-default)' }}
+                  className="rounded-[12px] px-4 py-3 flex items-center gap-2 text-xs"
+                  style={{
+                    background: 'var(--bg-surface-0)',
+                    border: '1px solid var(--border-default)',
+                    color: 'var(--text-secondary)',
+                  }}
                 >
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-indigo-400" />
-                  <span>EchoFrame is analyzing and organizing your event details...</span>
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+                  <span>EchoFrame is organizing your event brief...</span>
                 </div>
               </div>
             )}
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Input Box Footer */}
+          {/* Composer Footer */}
           <div
-            className="p-3 sm:p-4 border-t flex-shrink-0 space-y-2"
+            className="p-3 sm:p-4 space-y-2 flex-shrink-0"
             style={{
               background: 'var(--bg-surface-0)',
-              borderColor: 'var(--border-default)',
+              borderTop: '1px solid var(--border-default)',
             }}
           >
-            <div className="relative flex items-end gap-2">
-              <div className="flex-1 relative rounded-xl border overflow-hidden" style={{ borderColor: isRecording ? 'var(--accent)' : 'var(--border-default)', background: 'var(--bg-surface-1)' }}>
+            <div className="flex items-end gap-2">
+              <div
+                className="flex-1 rounded-[10px] overflow-hidden"
+                style={{
+                  border: `1px solid ${
+                    isRecording ? 'var(--accent)' : 'var(--border-strong)'
+                  }`,
+                  background: 'var(--bg-surface-1)',
+                }}
+              >
                 <textarea
                   ref={textareaRef}
                   value={inputVal}
@@ -878,147 +875,168 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
-                      handleSendMessage();
+                      void handleSendMessage();
                     }
                   }}
+                  aria-label="Event planning message"
                   placeholder="Tell us what you're bringing to life (English, हिन्दी, தமிழ்)..."
                   rows={1}
-                  className="w-full bg-transparent p-3 pr-12 text-sm text-zinc-200 placeholder:text-zinc-500 focus:outline-none resize-none max-h-48"
-                  style={{ minHeight: '44px' }}
+                  className="w-full bg-transparent p-2.5 text-sm focus:outline-none resize-none max-h-48"
+                  style={{ minHeight: '42px', color: 'var(--text-primary)' }}
                 />
-
-                {/* Dictation Indicator */}
-                {isRecording && (
-                  <div className="absolute top-2 right-2 flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-500/20 text-red-400 text-[10px] font-semibold animate-pulse">
-                    <span className="w-1.5 h-1.5 rounded-full bg-red-400" />
-                    Listening...
-                  </div>
-                )}
               </div>
 
-              {/* Voice Input Button */}
               {speechSupported && (
-                <button
-                  type="button"
+                <Button
+                  variant={isRecording ? 'danger' : 'secondary'}
+                  size="md"
                   onClick={toggleVoiceRecording}
-                  title={isRecording ? 'Stop Recording' : 'Voice Input'}
-                  className={`p-3 rounded-xl border transition-all ${
-                    isRecording
-                      ? 'bg-red-500/20 text-red-400 border-red-500/40 shadow-lg'
-                      : 'border-zinc-700 hover:border-zinc-500 text-zinc-400 hover:text-zinc-200'
-                  }`}
-                  style={{ background: isRecording ? undefined : 'var(--bg-surface-1)' }}
+                  aria-label={isRecording ? 'Stop voice input' : 'Start voice input'}
                 >
                   {isRecording ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                </button>
+                </Button>
               )}
 
-              {/* Send Button */}
-              <button
-                type="button"
-                onClick={() => handleSendMessage()}
+              <Button
+                variant="primary"
+                size="md"
                 disabled={!inputVal.trim() || isLoading}
-                className="btn-primary p-3 rounded-xl disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center shadow-lg"
+                onClick={() => void handleSendMessage()}
+                aria-label="Send message"
               >
                 <Send className="h-4 w-4" />
-              </button>
+              </Button>
             </div>
 
-            <div className="flex items-center justify-between text-[11px] text-zinc-500 px-1">
-              <span>Press <strong>Enter</strong> to send, <strong>Shift + Enter</strong> for new line</span>
+            <div
+              className="flex items-center justify-between text-[11px] px-1"
+              style={{ color: 'var(--text-tertiary)' }}
+            >
+              <span>Press Enter to send, Shift + Enter for new line</span>
               {isBriefReady && (
-                <button
-                  onClick={handleLaunchOperations}
-                  className="text-indigo-400 hover:text-indigo-300 font-semibold flex items-center gap-1"
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void handleLaunchOperations()}
+                  rightIcon={<ChevronRight className="h-3 w-3" />}
                 >
-                  <span>Launch Operations</span>
-                  <ChevronRight className="h-3 w-3" />
-                </button>
+                  Launch Operations
+                </Button>
               )}
             </div>
           </div>
-        </div>
+        </Card>
 
-        {/* Real-Time Event Brief & Operations Preview Drawer (Side Panel) */}
+        {/* Event Brief Side Panel */}
         {(showBriefPanel || eventBrief) && (
-          <div
-            className="w-80 flex-shrink-0 surface-card rounded-2xl border p-4 flex flex-col justify-between overflow-y-auto hidden lg:flex"
-            style={{ borderColor: 'var(--border-default)', background: 'var(--bg-surface-1)' }}
+          <Card
+            padding="md"
+            className={`w-full lg:w-80 flex-shrink-0 flex flex-col justify-between gap-4 ${
+              showBriefPanel ? 'flex' : 'hidden lg:flex'
+            }`}
           >
             <div className="space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div
+                className="flex items-center justify-between pb-3"
+                style={{ borderBottom: '1px solid var(--border-subtle)' }}
+              >
                 <div className="flex items-center gap-2">
-                  <Layers className="h-4 w-4 text-indigo-400" />
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-200">
+                  <Layers className="h-4 w-4" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+                  <h3
+                    className="text-xs font-semibold uppercase tracking-wider"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
                     Live Event Brief
                   </h3>
                 </div>
-                <span className="text-[10px] px-2 py-0.5 rounded font-medium bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+                <Badge variant="accent" size="sm">
                   {conversationPhase.toUpperCase()}
-                </span>
+                </Badge>
               </div>
 
-              {/* Brief Fields */}
               <div className="space-y-3">
-                <div className="space-y-1">
-                  <div className="text-[11px] text-zinc-400 flex items-center gap-1.5">
-                    <Sparkles className="h-3 w-3 text-zinc-500" />
+                <div className="space-y-0.5">
+                  <div
+                    className="text-[11px] flex items-center gap-1.5"
+                    style={{ color: 'var(--text-tertiary)' }}
+                  >
+                    <Sparkles className="h-3 w-3" aria-hidden="true" />
                     <span>Event Name</span>
                   </div>
-                  <div className="text-xs font-semibold text-zinc-200">
+                  <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
                     {eventBrief?.name || 'Extracting from conversation...'}
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  <div className="text-[11px] text-zinc-400 flex items-center gap-1.5">
-                    <Calendar className="h-3 w-3 text-zinc-500" />
-                    <span>Date & Schedule</span>
+                <div className="space-y-0.5">
+                  <div
+                    className="text-[11px] flex items-center gap-1.5"
+                    style={{ color: 'var(--text-tertiary)' }}
+                  >
+                    <Calendar className="h-3 w-3" aria-hidden="true" />
+                    <span>Date &amp; Schedule</span>
                   </div>
-                  <div className="text-xs text-zinc-200">
+                  <div className="text-xs" style={{ color: 'var(--text-primary)' }}>
                     {eventBrief?.date || 'To be specified'}
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  <div className="text-[11px] text-zinc-400 flex items-center gap-1.5">
-                    <MapPin className="h-3 w-3 text-zinc-500" />
+                <div className="space-y-0.5">
+                  <div
+                    className="text-[11px] flex items-center gap-1.5"
+                    style={{ color: 'var(--text-tertiary)' }}
+                  >
+                    <MapPin className="h-3 w-3" aria-hidden="true" />
                     <span>Venue / Location</span>
                   </div>
-                  <div className="text-xs text-zinc-200">
+                  <div className="text-xs" style={{ color: 'var(--text-primary)' }}>
                     {eventBrief?.venue || 'Venue or virtual link'}
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  <div className="text-[11px] text-zinc-400 flex items-center gap-1.5">
-                    <Users className="h-3 w-3 text-zinc-500" />
+                <div className="space-y-0.5">
+                  <div
+                    className="text-[11px] flex items-center gap-1.5"
+                    style={{ color: 'var(--text-tertiary)' }}
+                  >
+                    <Users className="h-3 w-3" aria-hidden="true" />
                     <span>Expected Scale</span>
                   </div>
-                  <div className="text-xs text-zinc-200">
-                    {eventBrief?.expectedAttendance ? `${eventBrief.expectedAttendance} Attendees` : 'Scale TBD'}
+                  <div className="text-xs" style={{ color: 'var(--text-primary)' }}>
+                    {eventBrief?.expectedAttendance
+                      ? `${eventBrief.expectedAttendance} Attendees`
+                      : 'Scale TBD'}
                   </div>
                 </div>
               </div>
 
-              {/* Assigned Agents Summary */}
               {latestSuggestions.length > 0 && (
-                <div className="pt-3 border-t space-y-2" style={{ borderColor: 'var(--border-subtle)' }}>
-                  <div className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+                <div
+                  className="pt-3 space-y-2"
+                  style={{ borderTop: '1px solid var(--border-subtle)' }}
+                >
+                  <div
+                    className="text-[11px] font-semibold uppercase tracking-wider"
+                    style={{ color: 'var(--text-tertiary)' }}
+                  >
                     Assigned Agent Squad
                   </div>
                   <div className="space-y-1.5">
                     {latestSuggestions.map((a, i) => (
                       <div
                         key={i}
-                        className="p-2 rounded-lg border text-xs flex items-center justify-between"
+                        className="p-2 rounded-[8px] text-xs flex items-center justify-between gap-2"
                         style={{
                           background: 'var(--bg-surface-0)',
-                          borderColor: 'var(--border-subtle)',
+                          border: '1px solid var(--border-subtle)',
                         }}
                       >
-                        <span className="font-medium text-zinc-200">{a.agentName}</span>
-                        <span className="text-[10px] text-indigo-400">{a.role.replace('_', ' ')}</span>
+                        <span className="font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                          {a.agentName}
+                        </span>
+                        <span className="text-[11px] flex-shrink-0" style={{ color: 'var(--accent)' }}>
+                          {a.role.replace('_', ' ')}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -1026,21 +1044,21 @@ export function EventOperator({ onStartConversation }: EventOperatorProps = {}) 
               )}
             </div>
 
-            {/* Bottom Launch Action */}
-            <div className="pt-4 border-t space-y-2" style={{ borderColor: 'var(--border-subtle)' }}>
-              <button
-                onClick={handleLaunchOperations}
+            <div className="pt-3 space-y-2" style={{ borderTop: '1px solid var(--border-subtle)' }}>
+              <Button
+                variant="primary"
+                fullWidth
                 disabled={!isBriefReady && !eventBrief?.name}
-                className="w-full btn-primary flex items-center justify-center gap-2 py-2.5 disabled:opacity-40"
+                leftIcon={<Sparkles className="h-3.5 w-3.5" />}
+                onClick={() => void handleLaunchOperations()}
               >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span className="text-xs font-semibold">Launch Operations Pipeline</span>
-              </button>
-              <p className="text-[10px] text-center text-zinc-500">
-                Spawns tasks, updates the shared event schedule, and opens live operations.
+                Launch Operations Pipeline
+              </Button>
+              <p className="text-[11px] text-center" style={{ color: 'var(--text-tertiary)' }}>
+                Spawns tasks, updates the event schedule, and opens Live Operations.
               </p>
             </div>
-          </div>
+          </Card>
         )}
       </div>
     </div>

@@ -3,12 +3,32 @@
 import React, { useState, useMemo } from 'react';
 import { useEchoFrame } from '@/lib/store';
 import { Incident, IncidentStatus } from '@/lib/types';
+import { getProjectIncidents } from '@/lib/selectors';
 import { VoiceIntelligencePanel } from '../voice-command/WorkflowPlanner';
 import {
-  AlertTriangle,
+  Badge,
+  BadgeVariant,
+  Button,
+  Card,
+  Dialog,
+  Drawer,
+  EmptyState,
+  Input,
+  SearchFilterBar,
+  Select,
+  StatusIndicator,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  Textarea,
+  useToast,
+} from '@/components/ui';
+import {
   Plus,
   Mic,
-  Search,
   MapPin,
   Clock,
   UserCheck,
@@ -16,10 +36,11 @@ import {
   MessageSquare,
   Paperclip,
   ShieldCheck,
-  X,
   Calendar,
   History,
   FileText,
+  ChevronRight,
+  AlertTriangle,
 } from 'lucide-react';
 
 const INCIDENT_LIFECYCLE: IncidentStatus[] = [
@@ -31,6 +52,22 @@ const INCIDENT_LIFECYCLE: IncidentStatus[] = [
   'VERIFIED',
 ];
 
+const STATUS_META: Record<IncidentStatus, { label: string; tone: BadgeVariant }> = {
+  REPORTED: { label: 'Reported', tone: 'danger' },
+  TRIAGED: { label: 'Triaged', tone: 'info' },
+  ASSIGNED: { label: 'Assigned', tone: 'warning' },
+  IN_PROGRESS: { label: 'In Progress', tone: 'warning' },
+  RESOLVED: { label: 'Resolved', tone: 'accent' },
+  VERIFIED: { label: 'Verified', tone: 'success' },
+};
+
+const SEVERITY_META: Record<Incident['severity'], { label: string; variant: BadgeVariant }> = {
+  critical: { label: 'Critical', variant: 'danger' },
+  high: { label: 'High', variant: 'warning' },
+  medium: { label: 'Medium', variant: 'info' },
+  low: { label: 'Low', variant: 'neutral' },
+};
+
 const CATEGORY_LABELS: Record<Incident['category'], string> = {
   av_tech: 'AV & Tech',
   speaker: 'Speaker',
@@ -41,34 +78,15 @@ const CATEGORY_LABELS: Record<Incident['category'], string> = {
   other: 'Other',
 };
 
-function getSeverityBadgeClass(sev: Incident['severity']): string {
-  switch (sev) {
-    case 'critical':
-      return 'badge-error';
-    case 'high':
-      return 'badge-warning';
-    default:
-      return 'badge-neutral';
-  }
+interface IncidentManagerProps {
+  externalIncidentId?: string | null;
+  onClearExternalIncident?: () => void;
 }
 
-function getStatusBadgeClass(status: IncidentStatus): string {
-  switch (status) {
-    case 'VERIFIED':
-    case 'RESOLVED':
-      return 'badge-accent';
-    case 'IN_PROGRESS':
-    case 'ASSIGNED':
-      return 'badge-warning';
-    case 'TRIAGED':
-      return 'badge-neutral';
-    case 'REPORTED':
-    default:
-      return 'badge-error';
-  }
-}
-
-export function IncidentManager() {
+export function IncidentManager({
+  externalIncidentId,
+  onClearExternalIncident,
+}: IncidentManagerProps) {
   const {
     incidents,
     projects,
@@ -79,29 +97,34 @@ export function IncidentManager() {
     addIncidentComment,
     addIncidentEvidence,
   } = useEchoFrame();
+  const { toast } = useToast();
 
   const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0];
   const projectIncidents = useMemo(
-    () =>
-      incidents.filter((inc) => !selectedProjectId || inc.projectId === selectedProjectId),
+    () => getProjectIncidents(incidents, selectedProjectId),
     [incidents, selectedProjectId]
   );
 
-  const volunteers = activeProject?.volunteers || [];
-  const halls = activeProject?.halls || [];
-  const agenda = activeProject?.agenda || [];
+  const [drawerIncidentId, setDrawerIncidentId] = useState<string | null>(null);
+  const effectiveDrawerIncidentId = externalIncidentId ?? drawerIncidentId;
 
-  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(
-    projectIncidents[0]?.id || null
-  );
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | IncidentStatus>('all');
   const [filterSeverity, setFilterSeverity] = useState<'all' | Incident['severity']>('all');
   const [filterCategory, setFilterCategory] = useState<'all' | Incident['category']>('all');
 
-  const [createMode, setCreateMode] = useState<'none' | 'manual' | 'voice'>('none');
+  const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const [voiceDialogOpen, setVoiceDialogOpen] = useState(false);
+
+  // Resolution modal state (replaces window.prompt)
+  const [pendingResolutionTarget, setPendingResolutionTarget] = useState<{
+    incidentId: string;
+    nextStatus: 'RESOLVED' | 'VERIFIED';
+  } | null>(null);
+  const [modalResolutionNote, setModalResolutionNote] = useState('');
 
   // Manual Creation State
+  const [newProjectId, setNewProjectId] = useState(activeProject?.id || projects[0]?.id || '');
   const [newTitle, setNewTitle] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [newCategory, setNewCategory] = useState<Incident['category']>('av_tech');
@@ -113,59 +136,86 @@ export function IncidentManager() {
   const [newDeadline, setNewDeadline] = useState('');
   const [newEvidence, setNewEvidence] = useState('');
 
-  // Inspector Inputs
+  // Drawer Inspector Inputs
   const [commentInput, setCommentInput] = useState('');
   const [evidenceInput, setEvidenceInput] = useState('');
   const [resolutionInput, setResolutionInput] = useState('');
   const [deadlineInput, setDeadlineInput] = useState('');
 
+  const openCreateDialog = () => {
+    setNewProjectId(activeProject?.id || projects[0]?.id || '');
+    setCreateDialogOpen(true);
+  };
+
+  const formProject = projects.find((p) => p.id === newProjectId) || activeProject;
+  const formVolunteers = formProject?.volunteers || [];
+  const formHalls = formProject?.halls || [];
+  const formAgenda = formProject?.agenda || [];
+
   const filteredIncidents = useMemo(() => {
-    return projectIncidents.filter((inc) => {
-      if (filterStatus !== 'all' && inc.status !== filterStatus) return false;
-      if (filterSeverity !== 'all' && inc.severity !== filterSeverity) return false;
-      if (filterCategory !== 'all' && inc.category !== filterCategory) return false;
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const hay = `${inc.id} ${inc.title} ${inc.description} ${inc.location} ${inc.responsiblePersonName || ''} ${inc.relatedSessionTitle || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+    const severityOrder: Record<Incident['severity'], number> = {
+      critical: 0,
+      high: 1,
+      medium: 2,
+      low: 3,
+    };
+    return projectIncidents
+      .filter((inc) => {
+        if (filterStatus !== 'all' && inc.status !== filterStatus) return false;
+        if (filterSeverity !== 'all' && inc.severity !== filterSeverity) return false;
+        if (filterCategory !== 'all' && inc.category !== filterCategory) return false;
+        if (searchQuery.trim()) {
+          const q = searchQuery.toLowerCase();
+          const hay = `${inc.id} ${inc.title} ${inc.description} ${inc.location} ${
+            inc.projectTitle || ''
+          } ${inc.responsiblePersonName || ''} ${inc.relatedSessionTitle || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => severityOrder[a.severity] - severityOrder[b.severity]);
   }, [projectIncidents, filterStatus, filterSeverity, filterCategory, searchQuery]);
 
-  const selectedIncident =
-    filteredIncidents.find((i) => i.id === selectedIncidentId) ||
-    projectIncidents.find((i) => i.id === selectedIncidentId) ||
-    filteredIncidents[0] ||
-    null;
+  const selectedIncident = useMemo(
+    () =>
+      effectiveDrawerIncidentId
+        ? incidents.find((i) => i.id === effectiveDrawerIncidentId) || null
+        : null,
+    [incidents, effectiveDrawerIncidentId]
+  );
 
-  const stats = useMemo(() => {
-    const open = projectIncidents.filter((i) => i.status !== 'RESOLVED' && i.status !== 'VERIFIED').length;
-    const criticalHigh = projectIncidents.filter(
-      (i) => (i.severity === 'critical' || i.severity === 'high') && i.status !== 'VERIFIED'
-    ).length;
-    const resolvedVerified = projectIncidents.filter(
-      (i) => i.status === 'RESOLVED' || i.status === 'VERIFIED'
-    ).length;
-    return { total: projectIncidents.length, open, criticalHigh, resolvedVerified };
-  }, [projectIncidents]);
+  const selectedIncidentProject = useMemo(
+    () =>
+      selectedIncident
+        ? projects.find((p) => p.id === selectedIncident.projectId) || activeProject
+        : activeProject,
+    [selectedIncident, projects, activeProject]
+  );
+
+  const selectedVolunteers = selectedIncidentProject?.volunteers || [];
+
+  const getVolunteerTeam = (inc: Incident): string | undefined => {
+    if (!inc.responsiblePersonId) return undefined;
+    const proj = projects.find((p) => p.id === inc.projectId);
+    return proj?.volunteers?.find((v) => v.id === inc.responsiblePersonId)?.team;
+  };
 
   const handleCreateManualIncident = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTitle.trim() || !activeProject) return;
+    if (!newTitle.trim() || !formProject) return;
 
-    const hallObj = halls.find((h) => h.id === newHallId);
-    const sessionObj = agenda.find((a) => a.id === newSessionId);
-    const volObj = volunteers.find((v) => v.id === newPersonId);
+    const hallObj = formHalls.find((h) => h.id === newHallId);
+    const sessionObj = formAgenda.find((a) => a.id === newSessionId);
+    const volObj = formVolunteers.find((v) => v.id === newPersonId);
 
     const created = createIncident({
-      projectId: activeProject.id,
-      projectTitle: activeProject.title,
+      projectId: formProject.id,
+      projectTitle: formProject.title,
       title: newTitle.trim(),
       description: newDesc.trim() || newTitle.trim(),
       category: newCategory,
       severity: newSeverity,
-      location: newLocation.trim() || hallObj?.name || 'Main Venue',
+      location: newLocation.trim() || hallObj?.name || formProject.locationOrPlatform || 'Main Venue',
       hallId: hallObj?.id,
       relatedSessionId: sessionObj?.id,
       relatedSessionTitle: sessionObj?.title,
@@ -176,7 +226,7 @@ export function IncidentManager() {
       evidence: newEvidence.trim() ? [newEvidence.trim()] : [],
     });
 
-    setSelectedIncidentId(created.id);
+    setDrawerIncidentId(created.id);
     setNewTitle('');
     setNewDesc('');
     setNewLocation('');
@@ -185,11 +235,17 @@ export function IncidentManager() {
     setNewPersonId('');
     setNewDeadline('');
     setNewEvidence('');
-    setCreateMode('none');
+    setCreateDialogOpen(false);
+
+    toast({
+      title: 'Incident logged',
+      description: `${created.id}: ${created.title}`,
+      variant: 'success',
+    });
   };
 
   const handleAssignPerson = (inc: Incident, volId: string) => {
-    const vol = volunteers.find((v) => v.id === volId);
+    const vol = selectedVolunteers.find((v) => v.id === volId);
     const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const shouldAdvance = inc.status === 'REPORTED' || inc.status === 'TRIAGED';
 
@@ -207,6 +263,12 @@ export function IncidentManager() {
         },
       ],
     });
+
+    toast({
+      title: vol ? 'Assignee updated' : 'Assignee cleared',
+      description: vol ? `${inc.title} assigned to ${vol.name}.` : `${inc.title} is now unassigned.`,
+      variant: 'info',
+    });
   };
 
   const handleSeverityChange = (inc: Incident, nextSeverity: Incident['severity']) => {
@@ -223,6 +285,11 @@ export function IncidentManager() {
           action: `Severity changed from ${inc.severity.toUpperCase()} to ${nextSeverity.toUpperCase()}`,
         },
       ],
+    });
+    toast({
+      title: 'Severity updated',
+      description: `${inc.id} marked ${nextSeverity.toUpperCase()}.`,
+      variant: 'info',
     });
   };
 
@@ -242,724 +309,943 @@ export function IncidentManager() {
       ],
     });
     setDeadlineInput('');
+    toast({
+      title: 'ETA updated',
+      description: `Deadline set to ${deadlineInput.trim()}.`,
+      variant: 'success',
+    });
+  };
+
+  const handleLifecycleTransition = (inc: Incident, nextStatus: IncidentStatus) => {
+    if (nextStatus === inc.status) return;
+    if (
+      (nextStatus === 'RESOLVED' || nextStatus === 'VERIFIED') &&
+      !resolutionInput.trim() &&
+      !inc.resolutionNotes
+    ) {
+      setModalResolutionNote('');
+      setPendingResolutionTarget({ incidentId: inc.id, nextStatus });
+      return;
+    }
+
+    const note =
+      nextStatus === 'RESOLVED' || nextStatus === 'VERIFIED'
+        ? resolutionInput.trim() || inc.resolutionNotes
+        : undefined;
+
+    transitionIncidentStatus(inc.id, nextStatus, 'Event Director', note);
+    if (nextStatus === 'RESOLVED' || nextStatus === 'VERIFIED') {
+      setResolutionInput('');
+    }
+    toast({
+      title: `Incident ${STATUS_META[nextStatus].label}`,
+      description: `${inc.id} moved to ${nextStatus}.`,
+      variant: nextStatus === 'VERIFIED' || nextStatus === 'RESOLVED' ? 'success' : 'info',
+    });
+  };
+
+  const handleConfirmResolutionDialog = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingResolutionTarget) return;
+    const note = modalResolutionNote.trim() || 'Resolved and confirmed on-site.';
+    transitionIncidentStatus(
+      pendingResolutionTarget.incidentId,
+      pendingResolutionTarget.nextStatus,
+      'Event Director',
+      note
+    );
+    toast({
+      title: `Incident ${STATUS_META[pendingResolutionTarget.nextStatus].label}`,
+      description: note,
+      variant: 'success',
+    });
+    setPendingResolutionTarget(null);
+    setModalResolutionNote('');
   };
 
   return (
     <div className="space-y-4">
-      {/* Summary & Action Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 flex-1">
-          <div className="surface-1 rounded-lg p-3">
-            <div className="text-[10px] uppercase tracking-wider text-zinc-500">Total Incidents</div>
-            <div className="text-lg font-bold text-white mt-0.5">{stats.total}</div>
-          </div>
-          <div className="surface-1 rounded-lg p-3">
-            <div className="text-[10px] uppercase tracking-wider text-zinc-500">Open Active</div>
-            <div className="text-lg font-bold text-amber-400 mt-0.5">{stats.open}</div>
-          </div>
-          <div className="surface-1 rounded-lg p-3">
-            <div className="text-[10px] uppercase tracking-wider text-zinc-500">High / Critical</div>
-            <div className="text-lg font-bold text-red-400 mt-0.5">{stats.criticalHigh}</div>
-          </div>
-          <div className="surface-1 rounded-lg p-3">
-            <div className="text-[10px] uppercase tracking-wider text-zinc-500">Resolved &amp; Verified</div>
-            <div className="text-lg font-bold mt-0.5" style={{ color: 'var(--accent)' }}>
-              {stats.resolvedVerified}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 self-start lg:self-auto">
-          <button
-            type="button"
-            onClick={() => setCreateMode(createMode === 'voice' ? 'none' : 'voice')}
-            className={createMode === 'voice' ? 'btn-primary' : 'btn-secondary'}
-          >
-            <Mic className="h-3.5 w-3.5" />
-            <span>Voice Report (Sarvam STT)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setCreateMode(createMode === 'manual' ? 'none' : 'manual')}
-            className={createMode === 'manual' ? 'btn-primary' : 'btn-secondary'}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Manual Incident</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Voice Operations Report Panel (6.3 + 7.1-7.3) */}
-      {createMode === 'voice' && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-white">
-              Multilingual Voice-Based Operations &amp; Incident Reporting
-            </span>
-            <button
-              type="button"
-              onClick={() => setCreateMode('none')}
-              className="text-xs text-zinc-400 hover:text-white flex items-center gap-1"
+      {/* Filter Toolbar + Action Triggers */}
+      <SearchFilterBar
+        searchValue={searchQuery}
+        onSearchChange={setSearchQuery}
+        placeholder="Search ID, title, hall, assignee, session..."
+        ariaLabel="Search incidents"
+        resultCount={filteredIncidents.length}
+        filters={
+          <>
+            <Select
+              aria-label="Filter incidents by status"
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value as 'all' | IncidentStatus)}
+              containerClassName="w-36"
             >
-              <X className="h-3.5 w-3.5" /> Close
-            </button>
+              <option value="all">All Statuses</option>
+              {INCIDENT_LIFECYCLE.map((st) => (
+                <option key={st} value={st}>
+                  {STATUS_META[st].label}
+                </option>
+              ))}
+            </Select>
+
+            <Select
+              aria-label="Filter incidents by severity"
+              value={filterSeverity}
+              onChange={(e) => setFilterSeverity(e.target.value as 'all' | Incident['severity'])}
+              containerClassName="w-36"
+            >
+              <option value="all">All Severities</option>
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </Select>
+
+            <Select
+              aria-label="Filter incidents by category"
+              value={filterCategory}
+              onChange={(e) => setFilterCategory(e.target.value as 'all' | Incident['category'])}
+              containerClassName="w-40"
+            >
+              <option value="all">All Categories</option>
+              {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </Select>
+          </>
+        }
+        actions={
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setVoiceDialogOpen(true)}
+              leftIcon={<Mic className="h-3.5 w-3.5" />}
+            >
+              Voice Report
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={openCreateDialog}
+              leftIcon={<Plus className="h-3.5 w-3.5" />}
+            >
+              Log Incident
+            </Button>
           </div>
-          <VoiceIntelligencePanel
-            compact
-            onProposalApproved={() => {
-              setCreateMode('none');
-            }}
-          />
-        </div>
+        }
+      />
+
+      {/* Compact Enterprise Table */}
+      {filteredIncidents.length === 0 ? (
+        <EmptyState
+          icon={<AlertTriangle className="h-5 w-5" />}
+          title="No incidents match current filters"
+          description="Try clearing a status or severity filter, or log a new operational incident."
+          action={
+            <Button variant="primary" size="sm" onClick={openCreateDialog}>
+              Log Incident
+            </Button>
+          }
+        />
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Incident</TableHead>
+              <TableHead>Severity</TableHead>
+              <TableHead>Lifecycle</TableHead>
+              <TableHead>Hall / Session</TableHead>
+              <TableHead>Assigned</TableHead>
+              <TableHead>Reported / ETA</TableHead>
+              <TableHead align="right">Details</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {filteredIncidents.map((inc) => {
+              const sevMeta = SEVERITY_META[inc.severity];
+              const statusMeta = STATUS_META[inc.status];
+              const team = getVolunteerTeam(inc);
+              const isSelected = selectedIncident?.id === inc.id;
+
+              return (
+                <TableRow
+                  key={inc.id}
+                  interactive
+                  selected={isSelected}
+                  onClick={() => {
+                    onClearExternalIncident?.();
+                    setDrawerIncidentId(inc.id);
+                  }}
+                >
+                  <TableCell className="max-w-[300px]">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className="font-mono text-[11px]"
+                          style={{ color: 'var(--text-tertiary)' }}
+                        >
+                          {inc.id}
+                        </span>
+                        <Badge variant="neutral" size="sm">
+                          {CATEGORY_LABELS[inc.category]}
+                        </Badge>
+                        {!selectedProjectId && inc.projectTitle && (
+                          <span
+                            className="text-[11px] truncate max-w-[140px]"
+                            style={{ color: 'var(--text-tertiary)' }}
+                          >
+                            • {inc.projectTitle}
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className="text-[13px] font-semibold leading-snug line-clamp-1"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {inc.title}
+                      </div>
+                      <div
+                        className="text-xs line-clamp-1"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {inc.description}
+                      </div>
+                    </div>
+                  </TableCell>
+
+                  <TableCell>
+                    <Badge variant={sevMeta.variant} size="sm" dot>
+                      {sevMeta.label}
+                    </Badge>
+                  </TableCell>
+
+                  <TableCell onClick={(e) => e.stopPropagation()}>
+                    <div className="flex flex-col gap-1.5 min-w-[136px]">
+                      <StatusIndicator
+                        status={statusMeta.tone}
+                        label={statusMeta.label}
+                        pulse={inc.status === 'REPORTED' || inc.status === 'IN_PROGRESS'}
+                      />
+                      <Select
+                        aria-label={`Change status for ${inc.title}`}
+                        value={inc.status}
+                        onChange={(e) =>
+                          handleLifecycleTransition(inc, e.target.value as IncidentStatus)
+                        }
+                        className="h-7 text-[11px]"
+                      >
+                        {INCIDENT_LIFECYCLE.map((st) => (
+                          <option key={st} value={st}>
+                            {STATUS_META[st].label}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                  </TableCell>
+
+                  <TableCell>
+                    <div className="space-y-0.5 text-xs">
+                      <div
+                        className="flex items-center gap-1 font-medium"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        <MapPin className="h-3 w-3 flex-shrink-0" style={{ color: 'var(--accent)' }} />
+                        <span className="truncate max-w-[160px]">{inc.location}</span>
+                      </div>
+                      {inc.relatedSessionTitle && (
+                        <div
+                          className="text-[11px] truncate max-w-[160px]"
+                          style={{ color: 'var(--text-tertiary)' }}
+                        >
+                          {inc.relatedSessionTitle}
+                        </div>
+                      )}
+                    </div>
+                  </TableCell>
+
+                  <TableCell>
+                    {inc.responsiblePersonName ? (
+                      <div className="space-y-0.5 text-xs">
+                        <div
+                          className="flex items-center gap-1 font-medium"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          <UserCheck
+                            className="h-3 w-3 flex-shrink-0"
+                            style={{ color: 'var(--status-info)' }}
+                          />
+                          <span>{inc.responsiblePersonName}</span>
+                        </div>
+                        {team && (
+                          <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+                            {team}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <Badge variant="warning" size="sm">
+                        Unassigned
+                      </Badge>
+                    )}
+                  </TableCell>
+
+                  <TableCell>
+                    <div className="space-y-0.5 text-xs">
+                      <div
+                        className="flex items-center gap-1"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        <Clock className="h-3 w-3 flex-shrink-0" />
+                        <span>{inc.createdAt}</span>
+                      </div>
+                      {inc.deadline && (
+                        <div
+                          className="text-[11px] font-mono"
+                          style={{ color: 'var(--status-warning)' }}
+                        >
+                          ETA: {inc.deadline}
+                        </div>
+                      )}
+                    </div>
+                  </TableCell>
+
+                  <TableCell align="right">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onClearExternalIncident?.();
+                        setDrawerIncidentId(inc.id);
+                      }}
+                      rightIcon={<ChevronRight className="h-3.5 w-3.5" />}
+                    >
+                      Inspect
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
       )}
 
-      {/* Manual Incident Form */}
-      {createMode === 'manual' && (
-        <form
-          onSubmit={handleCreateManualIncident}
-          className="rounded-xl p-5 space-y-3.5"
-          style={{
-            background: 'var(--bg-surface-1)',
-            border: '1px solid var(--border-strong)',
-          }}
-        >
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-white">Log New Operational Incident</h3>
-            <button
-              type="button"
-              onClick={() => setCreateMode('none')}
-              className="text-zinc-400 hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+      {/* Incident Detail Drawer */}
+      <Drawer
+        open={Boolean(selectedIncident)}
+        onClose={() => {
+          onClearExternalIncident?.();
+          setDrawerIncidentId(null);
+        }}
+        widthClassName="w-full max-w-2xl"
+        title={
+          selectedIncident ? (
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-mono text-xs" style={{ color: 'var(--text-tertiary)' }}>
+                  {selectedIncident.id}
+                </span>
+                <Badge variant={SEVERITY_META[selectedIncident.severity].variant} size="sm" dot>
+                  {SEVERITY_META[selectedIncident.severity].label}
+                </Badge>
+                <StatusIndicator
+                  status={STATUS_META[selectedIncident.status].tone}
+                  label={STATUS_META[selectedIncident.status].label}
+                />
+                <Badge variant="neutral" size="sm">
+                  {CATEGORY_LABELS[selectedIncident.category]}
+                </Badge>
+              </div>
+              <div className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+                {selectedIncident.title}
+              </div>
+            </div>
+          ) : undefined
+        }
+        description={
+          selectedIncident
+            ? `${selectedIncident.projectTitle || selectedIncidentProject?.title || 'Event'} • Reported ${selectedIncident.createdAt}`
+            : undefined
+        }
+      >
+        {selectedIncident && (
+          <div className="space-y-5">
+            {/* Description & Voice Transcript */}
+            <div className="space-y-2.5">
+              <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                {selectedIncident.description}
+              </p>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="sm:col-span-2">
-              <label className="text-[11px] font-medium text-zinc-300 block mb-1">Incident Title *</label>
-              <input
-                type="text"
-                required
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                placeholder="e.g. Hall B HDMI Matrix Splitter Flicker"
-                className="input-field text-xs"
-              />
+              {selectedIncident.sourceTranscript && (
+                <div
+                  className="rounded-[8px] p-3 text-xs flex items-start gap-2"
+                  style={{
+                    background: 'var(--bg-surface-0)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <Mic
+                    className="h-3.5 w-3.5 flex-shrink-0 mt-0.5"
+                    style={{ color: 'var(--accent)' }}
+                  />
+                  <div>
+                    <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      Source Voice Transcript:{' '}
+                    </span>
+                    <span className="italic" style={{ color: 'var(--text-secondary)' }}>
+                      &ldquo;{selectedIncident.sourceTranscript}&rdquo;
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
-            <div className="sm:col-span-2">
-              <label className="text-[11px] font-medium text-zinc-300 block mb-1">Description *</label>
-              <textarea
-                rows={2}
-                required
-                value={newDesc}
-                onChange={(e) => setNewDesc(e.target.value)}
-                placeholder="Describe symptoms, operational impact, and immediate requirements..."
-                className="input-field text-xs"
-              />
-            </div>
-
-            <div>
-              <label className="text-[11px] font-medium text-zinc-300 block mb-1">Category</label>
-              <select
-                value={newCategory}
-                onChange={(e) => setNewCategory(e.target.value as Incident['category'])}
-                className="input-field text-xs"
+            {/* Lifecycle Stepper */}
+            <div className="space-y-2">
+              <div
+                className="text-[11px] font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--text-tertiary)' }}
               >
-                {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
+                Lifecycle Stage (Click to transition)
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                {INCIDENT_LIFECYCLE.map((stage, idx) => {
+                  const currentIdx = INCIDENT_LIFECYCLE.indexOf(selectedIncident.status);
+                  const isCurrent = selectedIncident.status === stage;
+                  const isPassed = idx < currentIdx;
+
+                  return (
+                    <button
+                      key={stage}
+                      type="button"
+                      onClick={() => handleLifecycleTransition(selectedIncident, stage)}
+                      className="rounded-[8px] px-2.5 py-2 text-xs font-medium transition-default flex items-center justify-between gap-1 cursor-pointer"
+                      style={{
+                        background: isCurrent
+                          ? 'var(--accent-subtle)'
+                          : isPassed
+                          ? 'var(--status-success-bg)'
+                          : 'var(--bg-surface-0)',
+                        color: isCurrent
+                          ? 'var(--accent)'
+                          : isPassed
+                          ? 'var(--status-success)'
+                          : 'var(--text-secondary)',
+                        border: `1px solid ${
+                          isCurrent
+                            ? 'var(--accent-border)'
+                            : isPassed
+                            ? 'var(--status-success-border)'
+                            : 'var(--border-subtle)'
+                        }`,
+                      }}
+                    >
+                      <span>{STATUS_META[stage].label}</span>
+                      {isPassed && <CheckCircle2 className="h-3.5 w-3.5 flex-shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            <div>
-              <label className="text-[11px] font-medium text-zinc-300 block mb-1">Severity</label>
-              <select
-                value={newSeverity}
-                onChange={(e) => setNewSeverity(e.target.value as Incident['severity'])}
-                className="input-field text-xs"
+            {/* Editable Metadata Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Select
+                label="Severity"
+                value={selectedIncident.severity}
+                onChange={(e) =>
+                  handleSeverityChange(selectedIncident, e.target.value as Incident['severity'])
+                }
               >
                 <option value="low">Low</option>
                 <option value="medium">Medium</option>
                 <option value="high">High</option>
                 <option value="critical">Critical</option>
-              </select>
-            </div>
+              </Select>
 
-            <div>
-              <label className="text-[11px] font-medium text-zinc-300 block mb-1">Hall</label>
-              <select
-                value={newHallId}
-                onChange={(e) => {
-                  setNewHallId(e.target.value);
-                  const h = halls.find((item) => item.id === e.target.value);
-                  if (h && !newLocation) setNewLocation(`${h.name} — ${h.zone}`);
-                }}
-                className="input-field text-xs"
+              <Select
+                label="Assigned Person / Team"
+                value={selectedIncident.responsiblePersonId || ''}
+                onChange={(e) => handleAssignPerson(selectedIncident, e.target.value)}
               >
-                <option value="">Select Hall (optional)</option>
-                {halls.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="text-[11px] font-medium text-zinc-300 block mb-1">Location / Zone Detail</label>
-              <input
-                type="text"
-                value={newLocation}
-                onChange={(e) => setNewLocation(e.target.value)}
-                placeholder="e.g. Hall B — AV Booth"
-                className="input-field text-xs"
-              />
-            </div>
-
-            <div>
-              <label className="text-[11px] font-medium text-zinc-300 block mb-1">Related Session</label>
-              <select
-                value={newSessionId}
-                onChange={(e) => setNewSessionId(e.target.value)}
-                className="input-field text-xs"
-              >
-                <option value="">None / General Venue</option>
-                {agenda.map((ag) => (
-                  <option key={ag.id} value={ag.id}>
-                    {ag.time} — {ag.title}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="text-[11px] font-medium text-zinc-300 block mb-1">Assign Responsible Person</label>
-              <select
-                value={newPersonId}
-                onChange={(e) => setNewPersonId(e.target.value)}
-                className="input-field text-xs"
-              >
-                <option value="">Unassigned (REPORTED)</option>
-                {volunteers.map((v) => (
+                <option value="">Unassigned</option>
+                {selectedVolunteers.map((v) => (
                   <option key={v.id} value={v.id}>
-                    {v.name} — {v.role} ({v.availability})
+                    {v.name} ({v.team} • {v.availability})
                   </option>
                 ))}
-              </select>
-            </div>
+              </Select>
 
-            <div>
-              <label className="text-[11px] font-medium text-zinc-300 block mb-1">Deadline / ETA</label>
-              <input
-                type="text"
-                value={newDeadline}
-                onChange={(e) => setNewDeadline(e.target.value)}
-                placeholder="e.g. Day 1 • 02:15 PM (20 mins)"
-                className="input-field text-xs"
-              />
-            </div>
-
-            <div>
-              <label className="text-[11px] font-medium text-zinc-300 block mb-1">Initial Evidence / Link</label>
-              <input
-                type="text"
-                value={newEvidence}
-                onChange={(e) => setNewEvidence(e.target.value)}
-                placeholder="e.g. Photo URL, diagnostic log, or booth note"
-                className="input-field text-xs"
-              />
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setCreateMode('none')} className="btn-secondary text-xs">
-              Cancel
-            </button>
-            <button type="submit" className="btn-primary text-xs">
-              Create Incident
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Filter Toolbar */}
-      <div
-        className="flex flex-wrap items-center gap-2.5 p-3 rounded-lg"
-        style={{
-          background: 'var(--bg-surface-1)',
-          border: '1px solid var(--border-subtle)',
-        }}
-      >
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-2.5" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search ID, title, hall, person, session..."
-            className="input-field pl-8 py-1.5 text-xs"
-          />
-        </div>
-
-        <select
-          value={filterStatus}
-          onChange={(e) => setFilterStatus(e.target.value as 'all' | IncidentStatus)}
-          className="input-field w-auto py-1.5 px-2.5 text-xs"
-        >
-          <option value="all">All Statuses</option>
-          {INCIDENT_LIFECYCLE.map((st) => (
-            <option key={st} value={st}>
-              {st}
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={filterSeverity}
-          onChange={(e) => setFilterSeverity(e.target.value as 'all' | Incident['severity'])}
-          className="input-field w-auto py-1.5 px-2.5 text-xs"
-        >
-          <option value="all">All Severities</option>
-          <option value="critical">Critical</option>
-          <option value="high">High</option>
-          <option value="medium">Medium</option>
-          <option value="low">Low</option>
-        </select>
-
-        <select
-          value={filterCategory}
-          onChange={(e) => setFilterCategory(e.target.value as 'all' | Incident['category'])}
-          className="input-field w-auto py-1.5 px-2.5 text-xs"
-        >
-          <option value="all">All Categories</option>
-          {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Master-Detail Split Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* Left: Incident List */}
-        <div className="lg:col-span-5 space-y-2.5 max-h-[680px] overflow-y-auto pr-1">
-          {filteredIncidents.length === 0 ? (
-            <div className="surface-1 rounded-xl p-8 text-center text-xs text-zinc-400">
-              No incidents match your current filters.
-            </div>
-          ) : (
-            filteredIncidents.map((inc) => {
-              const isSelected = selectedIncident?.id === inc.id;
-              return (
-                <button
-                  key={inc.id}
-                  type="button"
-                  onClick={() => setSelectedIncidentId(inc.id)}
-                  className="w-full text-left rounded-xl p-3.5 transition-all space-y-2"
-                  style={{
-                    background: isSelected ? 'var(--bg-surface-2)' : 'var(--bg-surface-1)',
-                    border: `1px solid ${isSelected ? 'var(--accent-border)' : 'var(--border-subtle)'}`,
-                    boxShadow: isSelected ? 'var(--shadow-accent)' : 'none',
-                  }}
+              <Card padding="sm">
+                <div
+                  className="text-[10px] font-semibold uppercase tracking-wider mb-1"
+                  style={{ color: 'var(--text-tertiary)' }}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10px] text-zinc-400">{inc.id}</span>
-                    <div className="flex items-center gap-1.5">
-                      <span className={`badge ${getSeverityBadgeClass(inc.severity)} uppercase`} style={{ fontSize: '9px' }}>
-                        {inc.severity}
-                      </span>
-                      <span className={`badge ${getStatusBadgeClass(inc.status)}`} style={{ fontSize: '9px' }}>
-                        {inc.status}
-                      </span>
-                    </div>
-                  </div>
-
-                  <h4 className="text-xs font-semibold text-white leading-snug">{inc.title}</h4>
-
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-zinc-400">
-                    <span className="flex items-center gap-1">
-                      <MapPin className="h-3 w-3 text-emerald-400" />
-                      {inc.location}
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <UserCheck className="h-3 w-3 text-blue-400" />
-                      {inc.responsiblePersonName || 'Unassigned'}
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <Clock className="h-3 w-3 text-zinc-500" />
-                      {inc.createdAt}
-                    </span>
-                  </div>
-                </button>
-              );
-            })
-          )}
-        </div>
-
-        {/* Right: Incident Lifecycle & Details Inspector */}
-        <div className="lg:col-span-7">
-          {!selectedIncident ? (
-            <div className="surface-1 rounded-xl p-10 text-center text-xs text-zinc-400">
-              Select an incident to inspect lifecycle, evidence, and resolution controls.
-            </div>
-          ) : (
-            <div
-              className="rounded-xl p-5 space-y-5"
-              style={{
-                background: 'var(--bg-surface-1)',
-                border: '1px solid var(--border-default)',
-              }}
-            >
-              {/* Header */}
-              <div className="space-y-2 pb-4" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono text-xs px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-300">
-                      {selectedIncident.id}
-                    </span>
-                    <span className="badge badge-neutral" style={{ fontSize: '10px' }}>
-                      {CATEGORY_LABELS[selectedIncident.category]}
-                    </span>
-                    <span className={`badge ${getStatusBadgeClass(selectedIncident.status)}`} style={{ fontSize: '10px' }}>
-                      {selectedIncident.status}
-                    </span>
-                  </div>
-
-                  <span className="text-[11px] text-zinc-400">Created: {selectedIncident.createdAt}</span>
+                  Hall / Location
                 </div>
-
-                <h2 className="text-base font-semibold text-white">{selectedIncident.title}</h2>
-                <p className="text-xs text-zinc-300 leading-relaxed">{selectedIncident.description}</p>
-
-                {selectedIncident.sourceTranscript && (
-                  <div
-                    className="rounded-md p-2.5 text-[11px] flex items-start gap-2"
-                    style={{
-                      background: 'var(--bg-surface-0)',
-                      border: '1px solid var(--border-subtle)',
-                    }}
-                  >
-                    <Mic className="h-3.5 w-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                    <div>
-                      <span className="text-zinc-400 font-medium">Source Voice Transcript: </span>
-                      <span className="text-zinc-200 italic">&ldquo;{selectedIncident.sourceTranscript}&rdquo;</span>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Lifecycle Stepper */}
-              <div className="space-y-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                  Incident Lifecycle (Click stage to transition)
+                <div
+                  className="text-xs font-medium flex items-center gap-1.5"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <MapPin className="h-3.5 w-3.5 flex-shrink-0" style={{ color: 'var(--accent)' }} />
+                  <span>{selectedIncident.location}</span>
                 </div>
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                  {INCIDENT_LIFECYCLE.map((stage, idx) => {
-                    const currentIdx = INCIDENT_LIFECYCLE.indexOf(selectedIncident.status);
-                    const isCurrent = selectedIncident.status === stage;
-                    const isPassed = idx < currentIdx;
+              </Card>
 
-                    return (
-                      <button
-                        key={stage}
-                        type="button"
-                        onClick={() => {
-                          if (stage === selectedIncident.status) return;
-                          if (stage === 'RESOLVED' && !resolutionInput.trim() && !selectedIncident.resolutionNotes) {
-                            const note = prompt('Enter resolution notes before marking RESOLVED:') || 'Issue resolved on-site.';
-                            transitionIncidentStatus(selectedIncident.id, stage, 'Event Director', note);
-                            return;
-                          }
-                          transitionIncidentStatus(
-                            selectedIncident.id,
-                            stage,
-                            'Event Director',
-                            stage === 'RESOLVED'
-                              ? resolutionInput.trim() || selectedIncident.resolutionNotes
-                              : undefined
-                          );
-                        }}
-                        className="rounded-md px-2 py-1.5 text-[10px] font-semibold transition-all text-center"
-                        style={{
-                          background: isCurrent
-                            ? 'var(--accent-subtle)'
-                            : isPassed
-                            ? 'rgba(52, 211, 153, 0.05)'
-                            : 'var(--bg-surface-0)',
-                          color: isCurrent
-                            ? 'var(--accent)'
-                            : isPassed
-                            ? '#a7f3d0'
-                            : 'var(--text-tertiary)',
-                          border: `1px solid ${
-                            isCurrent
-                              ? 'var(--accent-border)'
-                              : isPassed
-                              ? 'rgba(52, 211, 153, 0.15)'
-                              : 'var(--border-subtle)'
-                          }`,
-                        }}
-                      >
-                        {stage}
-                      </button>
-                    );
-                  })}
+              <Card padding="sm">
+                <div
+                  className="text-[10px] font-semibold uppercase tracking-wider mb-1"
+                  style={{ color: 'var(--text-tertiary)' }}
+                >
+                  Related Session
                 </div>
-              </div>
-
-              {/* Metadata Grid: Severity, Responsible Person, Location, Related Session, Deadline */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="surface-0 rounded-lg p-3 space-y-1">
-                  <label className="text-[10px] uppercase tracking-wider text-zinc-500 block">
-                    Severity
-                  </label>
-                  <select
-                    value={selectedIncident.severity}
-                    onChange={(e) =>
-                      handleSeverityChange(selectedIncident, e.target.value as Incident['severity'])
-                    }
-                    className="input-field py-1 px-2 text-xs"
-                  >
-                    <option value="low">LOW</option>
-                    <option value="medium">MEDIUM</option>
-                    <option value="high">HIGH</option>
-                    <option value="critical">CRITICAL</option>
-                  </select>
+                <div
+                  className="text-xs font-medium flex items-center gap-1.5"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Calendar
+                    className="h-3.5 w-3.5 flex-shrink-0"
+                    style={{ color: 'var(--status-info)' }}
+                  />
+                  <span>{selectedIncident.relatedSessionTitle || 'General Venue Operations'}</span>
                 </div>
+              </Card>
 
-                <div className="surface-0 rounded-lg p-3 space-y-1">
-                  <label className="text-[10px] uppercase tracking-wider text-zinc-500 block">
-                    Responsible Volunteer / Owner
-                  </label>
-                  <select
-                    value={selectedIncident.responsiblePersonId || ''}
-                    onChange={(e) => handleAssignPerson(selectedIncident, e.target.value)}
-                    className="input-field py-1 px-2 text-xs"
-                  >
-                    <option value="">Unassigned</option>
-                    {volunteers.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name} ({v.team} • {v.availability})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="surface-0 rounded-lg p-3 space-y-1">
-                  <span className="text-[10px] uppercase tracking-wider text-zinc-500 block">
-                    Location / Hall
-                  </span>
-                  <div className="text-xs text-white flex items-center gap-1.5">
-                    <MapPin className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                    <span>{selectedIncident.location}</span>
-                  </div>
-                </div>
-
-                <div className="surface-0 rounded-lg p-3 space-y-1">
-                  <span className="text-[10px] uppercase tracking-wider text-zinc-500 block">
-                    Related Session
-                  </span>
-                  <div className="text-xs text-white flex items-center gap-1.5">
-                    <Calendar className="h-3.5 w-3.5 text-blue-400 shrink-0" />
-                    <span>{selectedIncident.relatedSessionTitle || 'General Venue Operations'}</span>
-                  </div>
-                </div>
-
-                <div className="surface-0 rounded-lg p-3 space-y-1.5 sm:col-span-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] uppercase tracking-wider text-zinc-500">
+              <div className="sm:col-span-2">
+                <Card padding="sm">
+                  <div className="flex items-center justify-between mb-2">
+                    <span
+                      className="text-[10px] font-semibold uppercase tracking-wider"
+                      style={{ color: 'var(--text-tertiary)' }}
+                    >
                       Deadline / ETA
                     </span>
-                    <span className="text-xs font-mono text-amber-300">
+                    <span className="text-xs font-mono" style={{ color: 'var(--status-warning)' }}>
                       {selectedIncident.deadline || 'No ETA set'}
                     </span>
                   </div>
                   <div className="flex gap-2">
-                    <input
-                      type="text"
+                    <Input
                       value={deadlineInput}
                       onChange={(e) => setDeadlineInput(e.target.value)}
-                      placeholder="Update deadline / ETA (e.g. Day 1 • 02:15 PM)..."
-                      className="input-field py-1 px-2 text-xs flex-1"
+                      placeholder="e.g. Day 1 • 02:15 PM (20 mins)"
+                      containerClassName="flex-1"
                     />
-                    <button
-                      type="button"
-                      onClick={() => handleDeadlineSave(selectedIncident)}
+                    <Button
+                      variant="secondary"
+                      size="sm"
                       disabled={!deadlineInput.trim()}
-                      className="btn-secondary py-1 px-3 text-xs"
+                      onClick={() => handleDeadlineSave(selectedIncident)}
                     >
                       Set ETA
-                    </button>
+                    </Button>
                   </div>
+                </Card>
+              </div>
+            </div>
+
+            {/* Resolution Notes & Verification */}
+            <Card padding="sm" className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div
+                  className="flex items-center gap-1.5 text-xs font-semibold"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <FileText className="h-3.5 w-3.5" style={{ color: 'var(--status-success)' }} />
+                  <span>Resolution Notes &amp; Verification</span>
                 </div>
+                {selectedIncident.status === 'VERIFIED' && (
+                  <Badge variant="success" size="sm">
+                    <ShieldCheck className="h-3 w-3" />
+                    <span>Verified Closed</span>
+                  </Badge>
+                )}
               </div>
 
-              {/* Resolution & Verification Section */}
+              {selectedIncident.resolutionNotes && (
+                <div
+                  className="rounded-[8px] p-2.5 text-xs"
+                  style={{
+                    background: 'var(--status-success-bg)',
+                    border: '1px solid var(--status-success-border)',
+                    color: 'var(--status-success)',
+                  }}
+                >
+                  {selectedIncident.resolutionNotes}
+                </div>
+              )}
+
+              <Textarea
+                rows={2}
+                value={resolutionInput}
+                onChange={(e) => setResolutionInput(e.target.value)}
+                placeholder="Enter resolution summary or root-cause fix..."
+              />
+
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => handleLifecycleTransition(selectedIncident, 'RESOLVED')}
+                  leftIcon={<CheckCircle2 className="h-3.5 w-3.5" />}
+                >
+                  Mark Resolved
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => handleLifecycleTransition(selectedIncident, 'VERIFIED')}
+                  leftIcon={<ShieldCheck className="h-3.5 w-3.5" />}
+                >
+                  Verify Resolution
+                </Button>
+              </div>
+            </Card>
+
+            {/* Evidence List */}
+            <div className="space-y-2.5">
               <div
-                className="rounded-lg p-3.5 space-y-2.5"
+                className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--text-tertiary)' }}
+              >
+                <Paperclip className="h-3.5 w-3.5" />
+                <span>Evidence &amp; Attachments ({selectedIncident.evidence.length})</span>
+              </div>
+
+              {selectedIncident.evidence.length > 0 ? (
+                <ul className="space-y-1.5">
+                  {selectedIncident.evidence.map((ev, idx) => (
+                    <li
+                      key={idx}
+                      className="text-xs px-3 py-2 rounded-[8px] break-all"
+                      style={{
+                        background: 'var(--bg-surface-0)',
+                        border: '1px solid var(--border-subtle)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      {ev}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
+                  No evidence logged yet.
+                </p>
+              )}
+
+              <div className="flex gap-2">
+                <Input
+                  value={evidenceInput}
+                  onChange={(e) => setEvidenceInput(e.target.value)}
+                  placeholder="Add evidence note, photo URL, or diagnostic snippet..."
+                  containerClassName="flex-1"
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!evidenceInput.trim()}
+                  onClick={() => {
+                    addIncidentEvidence(selectedIncident.id, evidenceInput.trim(), 'Event Director');
+                    setEvidenceInput('');
+                    toast({ title: 'Evidence attached', variant: 'success' });
+                  }}
+                >
+                  Add Evidence
+                </Button>
+              </div>
+            </div>
+
+            {/* Comments & Activity History */}
+            <div className="space-y-2.5">
+              <div
+                className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--text-tertiary)' }}
+              >
+                <History className="h-3.5 w-3.5" />
+                <span>Comments &amp; Activity History ({selectedIncident.history.length})</span>
+              </div>
+
+              <div className="flex gap-2">
+                <Input
+                  value={commentInput}
+                  onChange={(e) => setCommentInput(e.target.value)}
+                  placeholder="Add operational comment or field update..."
+                  containerClassName="flex-1"
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!commentInput.trim()}
+                  leftIcon={<MessageSquare className="h-3.5 w-3.5" />}
+                  onClick={() => {
+                    addIncidentComment(selectedIncident.id, 'Event Director', commentInput.trim());
+                    setCommentInput('');
+                    toast({ title: 'Comment added', variant: 'info' });
+                  }}
+                >
+                  Comment
+                </Button>
+              </div>
+
+              <div
+                className="space-y-2 max-h-56 overflow-y-auto p-3 rounded-[10px]"
                 style={{
                   background: 'var(--bg-surface-0)',
                   border: '1px solid var(--border-subtle)',
                 }}
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
-                    <FileText className="h-3.5 w-3.5 text-emerald-400" />
-                    <span>Resolution Notes &amp; Verification</span>
-                  </div>
-                  {selectedIncident.status === 'VERIFIED' && (
-                    <span className="badge badge-accent flex items-center gap-1" style={{ fontSize: '10px' }}>
-                      <ShieldCheck className="h-3 w-3" /> Verified Closed
+                {[...selectedIncident.history].reverse().map((h, i) => (
+                  <div
+                    key={i}
+                    className="text-xs flex items-start gap-2.5 pb-2 last:pb-0"
+                    style={{
+                      borderBottom:
+                        i === selectedIncident.history.length - 1
+                          ? 'none'
+                          : '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    <span
+                      className="font-mono text-[11px] shrink-0 mt-0.5"
+                      style={{ color: 'var(--text-tertiary)' }}
+                    >
+                      {h.timestamp}
                     </span>
-                  )}
-                </div>
-
-                {selectedIncident.resolutionNotes && (
-                  <p className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded p-2">
-                    {selectedIncident.resolutionNotes}
-                  </p>
-                )}
-
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    value={resolutionInput}
-                    onChange={(e) => setResolutionInput(e.target.value)}
-                    placeholder="Enter resolution summary / root-cause fix..."
-                    className="input-field py-1.5 px-2.5 text-xs flex-1"
-                  />
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const note =
-                          resolutionInput.trim() ||
-                          selectedIncident.resolutionNotes ||
-                          'Resolved on-site by operations team.';
-                        transitionIncidentStatus(selectedIncident.id, 'RESOLVED', 'Event Director', note);
-                        setResolutionInput('');
-                      }}
-                      className="btn-secondary text-xs py-1.5 px-3"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                      <span>Resolve</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const note =
-                          resolutionInput.trim() ||
-                          selectedIncident.resolutionNotes ||
-                          'Resolution verified by Event Director.';
-                        transitionIncidentStatus(selectedIncident.id, 'VERIFIED', 'Event Director', note);
-                        setResolutionInput('');
-                      }}
-                      className="btn-primary text-xs py-1.5 px-3"
-                    >
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                      <span>Verify Resolution</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Evidence List */}
-              <div className="space-y-2">
-                <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                  <Paperclip className="h-3.5 w-3.5" />
-                  <span>Evidence &amp; Attachments ({selectedIncident.evidence.length})</span>
-                </div>
-
-                {selectedIncident.evidence.length > 0 ? (
-                  <ul className="space-y-1">
-                    {selectedIncident.evidence.map((ev, idx) => (
-                      <li
-                        key={idx}
-                        className="text-xs text-zinc-200 px-2.5 py-1.5 rounded bg-zinc-900/70 border border-zinc-800 flex items-center justify-between gap-2"
-                      >
-                        <span className="break-all">{ev}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-[11px] text-zinc-500">No evidence logged yet.</p>
-                )}
-
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={evidenceInput}
-                    onChange={(e) => setEvidenceInput(e.target.value)}
-                    placeholder="Add evidence note, photo URL, or diagnostic snippet..."
-                    className="input-field py-1.5 px-2.5 text-xs flex-1"
-                  />
-                  <button
-                    type="button"
-                    disabled={!evidenceInput.trim()}
-                    onClick={() => {
-                      addIncidentEvidence(selectedIncident.id, evidenceInput.trim(), 'Event Director');
-                      setEvidenceInput('');
-                    }}
-                    className="btn-secondary py-1.5 px-3 text-xs"
-                  >
-                    Add Evidence
-                  </button>
-                </div>
-              </div>
-
-              {/* Activity History & Comments */}
-              <div className="space-y-2">
-                <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                  <History className="h-3.5 w-3.5" />
-                  <span>Activity History ({selectedIncident.history.length})</span>
-                </div>
-
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={commentInput}
-                    onChange={(e) => setCommentInput(e.target.value)}
-                    placeholder="Add operational comment or field update..."
-                    className="input-field py-1.5 px-2.5 text-xs flex-1"
-                  />
-                  <button
-                    type="button"
-                    disabled={!commentInput.trim()}
-                    onClick={() => {
-                      addIncidentComment(selectedIncident.id, 'Event Director', commentInput.trim());
-                      setCommentInput('');
-                    }}
-                    className="btn-secondary py-1.5 px-3 text-xs"
-                  >
-                    <MessageSquare className="h-3.5 w-3.5" />
-                    <span>Comment</span>
-                  </button>
-                </div>
-
-                <div
-                  className="space-y-1.5 max-h-48 overflow-y-auto p-2.5 rounded-lg"
-                  style={{ background: 'var(--bg-surface-0)', border: '1px solid var(--border-subtle)' }}
-                >
-                  {[...selectedIncident.history].reverse().map((h, i) => (
-                    <div key={i} className="text-[11px] flex items-start gap-2 pb-1.5 border-b border-zinc-800/60 last:border-none last:pb-0">
-                      <span className="font-mono text-[10px] text-zinc-500 shrink-0">{h.timestamp}</span>
-                      <div>
-                        <span className="font-semibold text-white">{h.actor}</span>{' '}
-                        <span className="text-emerald-400">{h.action}</span>
-                        {h.details && <p className="text-zinc-400 mt-0.5">{h.details}</p>}
-                      </div>
+                    <div className="min-w-0">
+                      <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {h.actor}
+                      </span>{' '}
+                      <span className="font-medium" style={{ color: 'var(--accent)' }}>
+                        {h.action}
+                      </span>
+                      {h.details && (
+                        <p className="mt-0.5 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                          {h.details}
+                        </p>
+                      )}
                     </div>
-                  ))}
-                </div>
+                  </div>
+                ))}
               </div>
             </div>
-          )}
-        </div>
-      </div>
+          </div>
+        )}
+      </Drawer>
+
+      {/* Manual Incident Creation Dialog */}
+      <Dialog
+        open={createDialogOpen}
+        onClose={() => setCreateDialogOpen(false)}
+        title="Log New Operational Incident"
+        description="Record an on-site or schedule issue with severity, location, owner, and evidence."
+        size="lg"
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setCreateDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="create-incident-form" variant="primary" size="sm">
+              Create Incident
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="create-incident-form"
+          onSubmit={handleCreateManualIncident}
+          className="grid grid-cols-1 sm:grid-cols-2 gap-3.5"
+        >
+          <div className="sm:col-span-2">
+            <Input
+              label="Incident Title"
+              required
+              value={newTitle}
+              onChange={(e) => setNewTitle(e.target.value)}
+              placeholder="e.g. Hall B HDMI Matrix Splitter Flicker"
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <Textarea
+              label="Description"
+              required
+              rows={2}
+              value={newDesc}
+              onChange={(e) => setNewDesc(e.target.value)}
+              placeholder="Describe symptoms, operational impact, and immediate requirements..."
+            />
+          </div>
+
+          <Select
+            label="Event"
+            value={newProjectId}
+            onChange={(e) => {
+              setNewProjectId(e.target.value);
+              setNewHallId('');
+              setNewSessionId('');
+              setNewPersonId('');
+            }}
+          >
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title}
+              </option>
+            ))}
+          </Select>
+
+          <Select
+            label="Category"
+            value={newCategory}
+            onChange={(e) => setNewCategory(e.target.value as Incident['category'])}
+          >
+            {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </Select>
+
+          <Select
+            label="Severity"
+            value={newSeverity}
+            onChange={(e) => setNewSeverity(e.target.value as Incident['severity'])}
+          >
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+            <option value="critical">Critical</option>
+          </Select>
+
+          <Select
+            label="Hall"
+            value={newHallId}
+            onChange={(e) => {
+              setNewHallId(e.target.value);
+              const h = formHalls.find((item) => item.id === e.target.value);
+              if (h && !newLocation) setNewLocation(`${h.name} — ${h.zone}`);
+            }}
+          >
+            <option value="">Select Hall (optional)</option>
+            {formHalls.map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.name}
+              </option>
+            ))}
+          </Select>
+
+          <Input
+            label="Location / Zone Detail"
+            value={newLocation}
+            onChange={(e) => setNewLocation(e.target.value)}
+            placeholder="e.g. Hall B — AV Booth"
+          />
+
+          <Select
+            label="Related Session"
+            value={newSessionId}
+            onChange={(e) => setNewSessionId(e.target.value)}
+          >
+            <option value="">None / General Venue</option>
+            {formAgenda.map((ag) => (
+              <option key={ag.id} value={ag.id}>
+                {ag.time} — {ag.title}
+              </option>
+            ))}
+          </Select>
+
+          <Select
+            label="Assign Responsible Person"
+            value={newPersonId}
+            onChange={(e) => setNewPersonId(e.target.value)}
+          >
+            <option value="">Unassigned (REPORTED)</option>
+            {formVolunteers.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name} — {v.role} ({v.availability})
+              </option>
+            ))}
+          </Select>
+
+          <Input
+            label="Deadline / ETA"
+            value={newDeadline}
+            onChange={(e) => setNewDeadline(e.target.value)}
+            placeholder="e.g. Day 1 • 02:15 PM (20 mins)"
+          />
+
+          <div className="sm:col-span-2">
+            <Input
+              label="Initial Evidence / Reference Link"
+              value={newEvidence}
+              onChange={(e) => setNewEvidence(e.target.value)}
+              placeholder="e.g. Photo URL, diagnostic log, or booth note"
+            />
+          </div>
+        </form>
+      </Dialog>
+
+      {/* Voice Report Dialog */}
+      <Dialog
+        open={voiceDialogOpen}
+        onClose={() => setVoiceDialogOpen(false)}
+        title="Voice Incident & Operations Report"
+        description="Record or type a multilingual report to analyze entities, detect conflicts, and stage an operational proposal."
+        size="xl"
+      >
+        <VoiceIntelligencePanel
+          compact
+          onProposalApproved={() => {
+            setVoiceDialogOpen(false);
+            toast({
+              title: 'Voice report applied',
+              description: 'Operational proposal approved and synced.',
+              variant: 'success',
+            });
+          }}
+        />
+      </Dialog>
+
+      {/* Resolution Note Dialog (replaces window.prompt) */}
+      <Dialog
+        open={Boolean(pendingResolutionTarget)}
+        onClose={() => setPendingResolutionTarget(null)}
+        title={
+          pendingResolutionTarget?.nextStatus === 'VERIFIED'
+            ? 'Verify Incident Resolution'
+            : 'Resolve Incident'
+        }
+        description="Provide resolution notes before closing or verifying this incident."
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setPendingResolutionTarget(null)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" form="resolution-note-form" variant="primary" size="sm">
+              Confirm {pendingResolutionTarget?.nextStatus === 'VERIFIED' ? 'Verification' : 'Resolution'}
+            </Button>
+          </>
+        }
+      >
+        <form id="resolution-note-form" onSubmit={handleConfirmResolutionDialog}>
+          <Textarea
+            label="Resolution Notes"
+            required
+            rows={3}
+            value={modalResolutionNote}
+            onChange={(e) => setModalResolutionNote(e.target.value)}
+            placeholder="Summarize root cause, fix applied, and verification check..."
+          />
+        </form>
+      </Dialog>
     </div>
   );
 }
