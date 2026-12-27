@@ -221,8 +221,17 @@ export interface AgendaItem {
   track?: string;
 }
 
+export interface EventSponsor {
+  id: string;
+  name: string;
+  tier: 'title' | 'platinum' | 'gold' | 'partner' | 'community';
+  description?: string;
+  boothLocation?: string;
+}
+
 export interface Project {
   id: string;
+  ownerId?: string;
   type: ProjectType;
   title: string;
   description: string;
@@ -231,6 +240,7 @@ export interface Project {
   status: 'planning' | 'active' | 'in_progress' | 'completed' | 'archived';
   lifecycleStatus?: EventLifecycleStatus;
   isDemo?: boolean;
+  publicSlug?: string;
   assignedAgentIds: string[];
   metrics: {
     progressPercent: number;
@@ -249,6 +259,8 @@ export interface Project {
   agenda?: AgendaItem[];
   venueDetails?: EventVenueDetails;
   faqs?: EventFaq[];
+  sponsors?: EventSponsor[];
+  policies?: string[];
   tags: string[];
 }
 
@@ -606,3 +618,62 @@ export type ConversationPhase =
   | 'executing'
   | 'completed'
   | 'blocked';
+
+// --- Autonomous AI Stage Host & Autopilot Briefing Types ---
+
+export type HostBehaviorType =
+  | 'welcome'
+  | 'speaker_intro'
+  | 'session_transition'
+  | 'audience_qa'
+  | 'break'
+  | 'schedule_change'
+  | 'closing'
+  | 'safety'
+  | 'conversational';
+
+export type HostPersonality =
+  | 'warm_conversational'
+  | 'energetic_mc'
+  | 'concise_professional';
+
+export type HostResponseLength = 'short' | 'medium' | 'detailed';
+
+export interface HostConversationTurn {
+  id: string;
+  role: 'user' | 'host' | 'system';
+  text: string;
+  language: IndicLanguageCode;
+  behavior?: HostBehaviorType;
+  timestamp: string;
+  provider?: 'sarvam_ai' | 'simulation' | 'browser';
+  sourcesUsed?: string[];
+  unavailable?: boolean;
+}
+
+export interface HostLaunchChecklistItem {
+  id: string;
+  label: string;
+  status: 'ready' | 'warning' | 'missing';
+  detail: string;
+  actionHint?: string;
+}
+
+export interface EventAutopilotBriefing {
+  generatedAt: string;
+  happeningNow: AgendaItem[];
+  comingNext: AgendaItem[];
+  overdueTasks: Task[];
+  unresolvedIncidents: Incident[];
+  unconfirmedSpeakers: EventSpeaker[];
+  delayedOrIssueVendors: Vendor[];
+  activeConflicts: EventConflict[];
+  pendingApprovalsCount: number;
+  recommendedActions: {
+    id: string;
+    priority: 'high' | 'medium' | 'low';
+    title: string;
+    detail: string;
+    targetTab: EchoFrameTab;
+  }[];
+}

@@ -2,7 +2,9 @@
 
 import React, { useState, useMemo } from 'react';
 import { useEchoFrame } from '@/lib/store';
+import { useOptionalAuth } from '@/lib/auth';
 import { Task, TaskActionPayload, TaskPriority } from '@/lib/types';
+import { AutopilotBriefing } from '../dashboard/AutopilotBriefing';
 import {
   getActiveTasks,
   getCriticalIncidents,
@@ -64,7 +66,7 @@ type OperationsSubTab =
 export function LiveOperations() {
   const {
     tasks,
-    projects,
+    getVisibleProjectsForUser,
     agents,
     incidents,
     proposals,
@@ -80,6 +82,11 @@ export function LiveOperations() {
     setSelectedProjectId,
     setActiveTab,
   } = useEchoFrame();
+  const auth = useOptionalAuth();
+  const projects = useMemo(
+    () => getVisibleProjectsForUser(auth?.user?.id),
+    [getVisibleProjectsForUser, auth?.user?.id]
+  );
   const { toast } = useToast();
 
   const [subTab, setSubTab] = useState<OperationsSubTab>('overview');
@@ -365,6 +372,8 @@ export function LiveOperations() {
 
       {/* Tab 1: Overview */}
       <TabPanel id="overview" activeValue={subTab} className="space-y-4">
+        <AutopilotBriefing project={activeProject} onNavigateTab={setActiveTab} compact />
+
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
           {/* High-Priority Incidents */}
           <Card>

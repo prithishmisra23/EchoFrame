@@ -1,6 +1,15 @@
 import { NextResponse } from 'next/server';
 import { generateAnnouncementScript } from '@/lib/intelligence/event-intelligence';
+import {
+  checkRateLimit,
+  createRateLimitResponse,
+  getClientIp,
+  sanitizeError,
+} from '@/lib/server/rate-limit';
 import type { AnnouncementType, Project } from '@/lib/types';
+
+const ANNOUNCEMENT_RATE_LIMIT = 30;
+const ANNOUNCEMENT_RATE_WINDOW_MS = 60_000;
 
 const VALID_TYPES: AnnouncementType[] = [
   'speaker_intro',
@@ -14,7 +23,18 @@ const VALID_TYPES: AnnouncementType[] = [
 ];
 
 export async function POST(req: Request) {
+  let overrideApiKey: string | undefined;
+
   try {
+    const rl = checkRateLimit(
+      `intel-announcement:${getClientIp(req)}`,
+      ANNOUNCEMENT_RATE_LIMIT,
+      ANNOUNCEMENT_RATE_WINDOW_MS
+    );
+    if (!rl.allowed) {
+      return createRateLimitResponse(rl, ANNOUNCEMENT_RATE_LIMIT);
+    }
+
     const body = await req.json();
     const {
       project,
@@ -35,6 +55,7 @@ export async function POST(req: Request) {
       customInstructions?: string;
       apiKey?: string;
     };
+    overrideApiKey = typeof apiKey === 'string' ? apiKey : undefined;
 
     const resolvedType: AnnouncementType =
       type && VALID_TYPES.includes(type) ? type : 'custom';
@@ -47,7 +68,7 @@ export async function POST(req: Request) {
       type: resolvedType,
       language: language || 'en-IN',
       customInstructions,
-      apiKey,
+      apiKey: overrideApiKey,
     });
 
     return NextResponse.json({
@@ -57,9 +78,9 @@ export async function POST(req: Request) {
       isConfigured: result.isConfigured,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Unknown error';
+    const safeMessage = sanitizeError(err, [overrideApiKey]);
     return NextResponse.json(
-      { success: false, error: `Announcement generation error: ${message}` },
+      { success: false, error: `Announcement generation error: ${safeMessage}` },
       { status: 500 }
     );
   }

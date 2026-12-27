@@ -1,8 +1,29 @@
 import { NextResponse } from 'next/server';
+import {
+  checkRateLimit,
+  createRateLimitResponse,
+  getClientIp,
+  sanitizeError,
+} from '@/lib/server/rate-limit';
 import { transcribeSarvamSpeech } from '@/lib/server/sarvam';
 
+const STT_RATE_LIMIT = 30;
+const STT_RATE_WINDOW_MS = 60_000;
+
 export async function POST(req: Request) {
+  let overrideApiKey: string | undefined;
+
   try {
+    const rl = checkRateLimit(`stt:${getClientIp(req)}`, STT_RATE_LIMIT, STT_RATE_WINDOW_MS);
+    if (!rl.allowed) {
+      return createRateLimitResponse(rl, STT_RATE_LIMIT, {
+        transcript: '',
+        language_code: 'en-IN',
+        provider: 'simulation',
+        isConfigured: false,
+      });
+    }
+
     const contentType = req.headers.get('content-type') || '';
 
     if (!contentType.includes('multipart/form-data')) {
@@ -25,6 +46,7 @@ export async function POST(req: Request) {
     const modelEntry = formData.get('model');
     const modeEntry = formData.get('mode');
     const apiKeyEntry = formData.get('apiKey');
+    overrideApiKey = typeof apiKeyEntry === 'string' ? apiKeyEntry : undefined;
 
     if (!audioEntry || !(audioEntry instanceof Blob)) {
       return NextResponse.json(
@@ -53,7 +75,6 @@ export async function POST(req: Request) {
       typeof modeEntry === 'string' && VALID_MODES.includes(modeEntry as SttMode)
         ? (modeEntry as SttMode)
         : 'transcribe';
-    const overrideApiKey = typeof apiKeyEntry === 'string' ? apiKeyEntry : undefined;
 
     const result = await transcribeSarvamSpeech({
       file: audioEntry,
@@ -64,13 +85,17 @@ export async function POST(req: Request) {
       overrideApiKey,
     });
 
-    if (!result.success && result.isConfigured) {
-      return NextResponse.json(result, { status: 502 });
+    const safeResult = result.error
+      ? { ...result, error: sanitizeError(result.error, [overrideApiKey]) }
+      : result;
+
+    if (!safeResult.success && safeResult.isConfigured) {
+      return NextResponse.json(safeResult, { status: 502 });
     }
 
-    return NextResponse.json(result);
+    return NextResponse.json(safeResult);
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Unknown error';
+    const safeMessage = sanitizeError(err, [overrideApiKey]);
     return NextResponse.json(
       {
         success: false,
@@ -78,7 +103,7 @@ export async function POST(req: Request) {
         language_code: 'en-IN',
         provider: 'simulation',
         isConfigured: false,
-        error: `Internal STT error: ${message}`,
+        error: `Internal STT error: ${safeMessage}`,
       },
       { status: 500 }
     );

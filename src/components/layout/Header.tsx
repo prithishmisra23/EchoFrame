@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useEchoFrame } from '@/lib/store';
-import { EchoFrameTab, EventLifecycleStatus } from '@/lib/types';
+import { useOptionalAuth } from '@/lib/auth';
+import { EchoFrameTab, EventLifecycleStatus, Project } from '@/lib/types';
 import { useTheme, ThemeMode } from '@/lib/theme';
 import {
   deriveEventLifecycleStatus,
@@ -16,21 +18,25 @@ import { Badge, BadgeVariant, Button, ConfirmDialog } from '@/components/ui';
 import {
   AlertTriangle,
   CheckCircle2,
+  LogOut,
   Menu,
   Monitor,
   Moon,
   Plus,
+  QrCode,
   Radio,
   RefreshCw,
   Search,
   Settings,
   Sun,
+  UserCheck,
   X,
 } from 'lucide-react';
 
 interface HeaderProps {
   onOpenMobileNav: () => void;
   onOpenCreateProject: () => void;
+  onOpenQrShare?: (project: Project) => void;
 }
 
 const TAB_TITLES: Record<EchoFrameTab, { group: string; title: string }> = {
@@ -65,9 +71,11 @@ function getLifecycleVariant(status: EventLifecycleStatus): BadgeVariant {
   }
 }
 
-export function Header({ onOpenMobileNav, onOpenCreateProject }: HeaderProps) {
+export function Header({ onOpenMobileNav, onOpenCreateProject, onOpenQrShare }: HeaderProps) {
+  const router = useRouter();
+  const auth = useOptionalAuth();
   const {
-    projects,
+    getVisibleProjectsForUser,
     selectedProjectId,
     setSelectedProjectId,
     tasks,
@@ -82,6 +90,11 @@ export function Header({ onOpenMobileNav, onOpenCreateProject }: HeaderProps) {
     resetToDefaultData,
   } = useEchoFrame();
 
+  const visibleProjects = useMemo(
+    () => getVisibleProjectsForUser(auth?.user?.id),
+    [getVisibleProjectsForUser, auth?.user?.id]
+  );
+
   const { theme, setTheme } = useTheme();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -89,7 +102,8 @@ export function Header({ onOpenMobileNav, onOpenCreateProject }: HeaderProps) {
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0];
+  const activeProject =
+    visibleProjects.find((p) => p.id === selectedProjectId) || visibleProjects[0];
   const lifecycleStatus = deriveEventLifecycleStatus(activeProject);
   const isDemo = isDemoProject(activeProject);
   const pendingApprovals = getPendingApprovals(tasks, proposals, activeProject?.id);
@@ -100,7 +114,7 @@ export function Header({ onOpenMobileNav, onOpenCreateProject }: HeaderProps) {
   const searchResults = useMemo(() => {
     if (!searchQuery.trim()) return [];
     return globalSearchEventOs(searchQuery, {
-      projects,
+      projects: visibleProjects,
       tasks,
       incidents,
       agents,
@@ -109,7 +123,23 @@ export function Header({ onOpenMobileNav, onOpenCreateProject }: HeaderProps) {
       activeProjectId: activeProject?.id,
       limit: 12,
     });
-  }, [searchQuery, projects, tasks, incidents, agents, qaQuestions, announcements, activeProject?.id]);
+  }, [
+    searchQuery,
+    visibleProjects,
+    tasks,
+    incidents,
+    agents,
+    qaQuestions,
+    announcements,
+    activeProject?.id,
+  ]);
+
+  const handleLogout = async () => {
+    if (auth?.signOut) {
+      await auth.signOut();
+    }
+    router.push('/login');
+  };
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
@@ -204,7 +234,7 @@ export function Header({ onOpenMobileNav, onOpenCreateProject }: HeaderProps) {
                     border: '1px solid var(--border-default)',
                   }}
                 >
-                  {projects.map((proj) => (
+                  {visibleProjects.map((proj) => (
                     <option key={proj.id} value={proj.id}>
                       {proj.title}
                     </option>
@@ -415,6 +445,56 @@ export function Header({ onOpenMobileNav, onOpenCreateProject }: HeaderProps) {
               New Event
             </Button>
 
+            {activeProject && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenQrShare) {
+                    onOpenQrShare(activeProject);
+                  } else {
+                    window.open(
+                      `/event/${encodeURIComponent(activeProject.id)}`,
+                      '_blank',
+                      'noopener,noreferrer'
+                    );
+                  }
+                }}
+                aria-label="Open Public QR & Attendee Link"
+                title="Public QR & Attendee Link"
+                className="flex h-8 w-8 items-center justify-center rounded-[8px] transition-default cursor-pointer hover:bg-[var(--bg-surface-2)]"
+                style={{
+                  background: 'var(--bg-surface-0)',
+                  color: 'var(--text-secondary)',
+                  border: '1px solid var(--border-default)',
+                }}
+              >
+                <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+
+            {auth?.user && (
+              <div
+                className="hidden lg:flex items-center gap-2 h-8 px-2.5 rounded-[8px]"
+                style={{
+                  background: 'var(--bg-surface-0)',
+                  border: '1px solid var(--border-default)',
+                }}
+              >
+                <UserCheck className="h-3.5 w-3.5 flex-shrink-0" style={{ color: 'var(--accent)' }} />
+                <div className="flex items-center gap-1.5 text-[11px] min-w-0">
+                  <span className="font-semibold truncate max-w-[110px]" style={{ color: 'var(--text-primary)' }}>
+                    {auth.user.name}
+                  </span>
+                  <Badge variant="neutral" size="sm" className="capitalize">
+                    {auth.user.role.replace('_', ' ')}
+                  </Badge>
+                  <Badge variant={auth.authMode === 'supabase' ? 'success' : 'info'} size="sm">
+                    {auth.authMode === 'local_dev' ? 'Local Dev' : 'Supabase Auth'}
+                  </Badge>
+                </div>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={() => setActiveTab('settings')}
@@ -446,6 +526,23 @@ export function Header({ onOpenMobileNav, onOpenCreateProject }: HeaderProps) {
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
+
+            {auth?.user && (
+              <button
+                type="button"
+                onClick={handleLogout}
+                aria-label="Sign out"
+                title="Sign out"
+                className="flex h-8 w-8 items-center justify-center rounded-[8px] transition-default cursor-pointer hover:bg-[var(--bg-surface-2)]"
+                style={{
+                  background: 'var(--bg-surface-0)',
+                  color: 'var(--text-secondary)',
+                  border: '1px solid var(--border-default)',
+                }}
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
       </header>

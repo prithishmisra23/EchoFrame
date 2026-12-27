@@ -1,9 +1,29 @@
 import { NextResponse } from 'next/server';
 import { classifyAndDeduplicateQa } from '@/lib/intelligence/event-intelligence';
+import {
+  checkRateLimit,
+  createRateLimitResponse,
+  getClientIp,
+  sanitizeError,
+} from '@/lib/server/rate-limit';
 import type { QaQuestion } from '@/lib/types';
 
+const QA_RATE_LIMIT = 40;
+const QA_RATE_WINDOW_MS = 60_000;
+
 export async function POST(req: Request) {
+  let overrideApiKey: string | undefined;
+
   try {
+    const rl = checkRateLimit(
+      `intel-qa:${getClientIp(req)}`,
+      QA_RATE_LIMIT,
+      QA_RATE_WINDOW_MS
+    );
+    if (!rl.allowed) {
+      return createRateLimitResponse(rl, QA_RATE_LIMIT);
+    }
+
     const body = await req.json();
     const { questionText, existingQuestions, sessionTitle, apiKey } = body as {
       questionText?: string;
@@ -11,6 +31,7 @@ export async function POST(req: Request) {
       sessionTitle?: string;
       apiKey?: string;
     };
+    overrideApiKey = typeof apiKey === 'string' ? apiKey : undefined;
 
     if (!questionText || typeof questionText !== 'string' || !questionText.trim()) {
       return NextResponse.json(
@@ -23,7 +44,7 @@ export async function POST(req: Request) {
       questionText: questionText.trim(),
       existingQuestions: Array.isArray(existingQuestions) ? existingQuestions : [],
       sessionTitle,
-      apiKey,
+      apiKey: overrideApiKey,
     });
 
     return NextResponse.json({
@@ -33,9 +54,9 @@ export async function POST(req: Request) {
       isConfigured: result.isConfigured,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Unknown error';
+    const safeMessage = sanitizeError(err, [overrideApiKey]);
     return NextResponse.json(
-      { success: false, error: `Q&A classification error: ${message}` },
+      { success: false, error: `Q&A classification error: ${safeMessage}` },
       { status: 500 }
     );
   }

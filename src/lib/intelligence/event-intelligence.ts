@@ -11,6 +11,10 @@ import type {
   AnnouncementType,
   EventHall,
   EventSpeaker,
+  HostBehaviorType,
+  HostConversationTurn,
+  HostPersonality,
+  HostResponseLength,
   Incident,
   IndicLanguageCode,
   OperationalProposal,
@@ -26,6 +30,8 @@ import {
   AnnouncementGenSchema,
   AudienceAssistantResult,
   AudienceAssistantSchema,
+  HostTurnResponse,
+  HostTurnResponseSchema,
   QaClassificationResult,
   QaClassificationSchema,
   StructuredCommand,
@@ -644,9 +650,9 @@ function buildPublicEventContext(project: Project | null | undefined, announceme
   if (!project) return null;
 
   // STRICT PRIVACY BOUNDARY:
-  // Never include incidents, vendors, volunteers, tasks, attendees, or speaker contact phones/emails.
+  // Never include incidents, vendors, volunteers, tasks, attendees, or speaker contact phones/emails/notes.
   const approvedAnnouncements = (announcements || [])
-    .filter((a) => a.projectId === project.id && (a.status === 'approved' || a.status === 'played'))
+    .filter((a) => (!project.id || a.projectId === project.id) && (a.status === 'approved' || a.status === 'played'))
     .map((a) => ({
       type: a.type,
       hallName: a.hallName,
@@ -703,7 +709,15 @@ function buildPublicEventContext(project: Project | null | undefined, announceme
       timeSlot: s.timeSlot,
       stage: s.stage,
       status: s.status,
+      delayMinutes: s.delayMinutes,
     })),
+    sponsors: (project.sponsors || []).map((sp) => ({
+      name: sp.name,
+      tier: sp.tier,
+      description: sp.description,
+      boothLocation: sp.boothLocation,
+    })),
+    policies: project.policies || [],
     faqs: project.faqs || [],
     approvedAnnouncements,
   };
@@ -827,15 +841,41 @@ function answerAudienceDeterministically(
     }
   }
 
-  if (/\b(rule|rules|guideline|policy|bring|allowed|prohibited|नियम|விதி)\b/.test(lower) && publicCtx.venueDetails?.rules?.length) {
+  if (/\b(rule|rules|guideline|policy|policies|bring|allowed|prohibited|नियम|விதி)\b/.test(lower)) {
+    const policyItems = [
+      ...(publicCtx.policies || []),
+      ...(publicCtx.venueDetails?.rules || []),
+    ].filter(Boolean);
+    if (policyItems.length > 0) {
+      return {
+        answer: `Official Event Rules & Policies: ${policyItems.join(' • ')}`,
+        language,
+        grounded: true,
+        available: true,
+        redirectToOrganizer: false,
+        sourcesUsed:
+          publicCtx.policies.length > 0 && publicCtx.venueDetails?.rules?.length
+            ? ['policies', 'venue_details']
+            : publicCtx.policies.length > 0
+              ? ['policies']
+              : ['venue_details'],
+        suggestedFollowUps: ['Where is the help desk?'],
+      };
+    }
+  }
+
+  // 2b. Sponsors & Partners
+  if (/\b(sponsor|sponsors|partner|partners|booth|expo|exhibitor)\b/.test(lower) && publicCtx.sponsors.length > 0) {
     return {
-      answer: `Official Event Rules: ${publicCtx.venueDetails.rules.join(' • ')}`,
+      answer: `Official Event Sponsors & Partners:\n${publicCtx.sponsors
+        .map((sp) => `• ${sp.name} (${sp.tier.toUpperCase()})${sp.boothLocation ? ` — ${sp.boothLocation}` : ''}${sp.description ? `: ${sp.description}` : ''}`)
+        .join('\n')}`,
       language,
       grounded: true,
       available: true,
       redirectToOrganizer: false,
-      sourcesUsed: ['venue_details'],
-      suggestedFollowUps: ['Where is the help desk?'],
+      sourcesUsed: ['sponsors'],
+      suggestedFollowUps: ['Show today’s agenda', 'Where is the help desk?'],
     };
   }
 
@@ -866,6 +906,8 @@ function answerAudienceDeterministically(
     'event', 'today', 'now', 'current', 'currently', 'next', 'upcoming', 'live',
     'happening', 'going', 'venue', 'hall', 'halls', 'stage', 'room', 'speaker',
     'speakers', 'talk', 'talks', 'details', 'info', 'information', 'latest',
+    'bio', 'biography', 'profile', 'background', 'direction', 'directions',
+    'located', 'location', 'zone', 'zones', 'way', 'find',
   ]);
 
   const contentTokens = lower
@@ -934,8 +976,14 @@ function answerAudienceDeterministically(
     };
   }
 
-  // 6. Match Speakers or Agenda sessions by specific tokens
+  // 6. Match Halls, Speakers, or Agenda sessions by specific tokens
   const entityTokens = specificTokens.length > 0 ? specificTokens : contentTokens;
+  const matchedHalls =
+    entityTokens.length > 0
+      ? publicCtx.halls.filter((h) =>
+          entityTokens.some((t) => `${h.name} ${h.zone}`.toLowerCase().includes(t))
+        )
+      : [];
   const matchedSpeakers =
     entityTokens.length > 0
       ? publicCtx.speakers.filter((s) =>
@@ -949,18 +997,57 @@ function answerAudienceDeterministically(
         )
       : [];
 
-  if (matchedAgenda.length > 0 || matchedSpeakers.length > 0) {
+  const asksDirections = /\b(where|direction|directions|located|location|zone|way|find)\b/.test(lower);
+  const asksSpeakerBio = /\b(bio|biography|profile|background|who is|about)\b/.test(lower);
+
+  if (asksDirections && matchedHalls.length > 0) {
+    const hallLines = matchedHalls.slice(0, 3).map(
+      (h) => `• ${h.name} is located in ${h.zone} (capacity ${h.capacity}).`
+    );
+    return {
+      answer: hallLines.join('\n'),
+      language,
+      grounded: true,
+      available: true,
+      redirectToOrganizer: false,
+      sourcesUsed: ['halls'],
+      suggestedFollowUps: ['What is happening in this hall?', 'Where is the help desk?'],
+    };
+  }
+
+  if (asksSpeakerBio && matchedSpeakers.length > 0) {
+    const speakerLines = matchedSpeakers.slice(0, 3).map(
+      (sp) =>
+        `• ${sp.name} (${sp.title}, ${sp.company}) — "${sp.sessionTitle}" at ${sp.timeSlot} in ${sp.stage}.${sp.bio ? ` ${sp.bio}` : ''}`
+    );
+    return {
+      answer: speakerLines.join('\n'),
+      language,
+      grounded: true,
+      available: true,
+      redirectToOrganizer: false,
+      sourcesUsed: ['speakers'],
+      suggestedFollowUps: ['Where is the hall located?'],
+    };
+  }
+
+  if (matchedAgenda.length > 0 || matchedSpeakers.length > 0 || matchedHalls.length > 0) {
     const lines: string[] = [];
     for (const ag of matchedAgenda.slice(0, 4)) {
       lines.push(
         `• ${ag.time}${ag.endTime ? `-${ag.endTime}` : ''}: "${ag.title}" by ${ag.speaker} at ${ag.stage} (${ag.status})`
       );
     }
-    if (lines.length === 0) {
+    if (lines.length === 0 && matchedSpeakers.length > 0) {
       for (const sp of matchedSpeakers.slice(0, 3)) {
         lines.push(
-          `• ${sp.name} (${sp.title}, ${sp.company}) — "${sp.sessionTitle}" at ${sp.timeSlot} in ${sp.stage}`
+          `• ${sp.name} (${sp.title}, ${sp.company}) — "${sp.sessionTitle}" at ${sp.timeSlot} in ${sp.stage}.${sp.bio ? ` ${sp.bio}` : ''}`
         );
+      }
+    }
+    if (lines.length === 0 && matchedHalls.length > 0) {
+      for (const h of matchedHalls.slice(0, 3)) {
+        lines.push(`• ${h.name} — ${h.zone} (capacity ${h.capacity})`);
       }
     }
     return {
@@ -969,7 +1056,8 @@ function answerAudienceDeterministically(
       grounded: true,
       available: true,
       redirectToOrganizer: false,
-      sourcesUsed: matchedAgenda.length > 0 ? ['agenda'] : ['speakers'],
+      sourcesUsed:
+        matchedAgenda.length > 0 ? ['agenda'] : matchedSpeakers.length > 0 ? ['speakers'] : ['halls'],
       suggestedFollowUps: ['Where is the hall located?'],
     };
   }
@@ -1050,7 +1138,7 @@ Respond ONLY with valid JSON matching:
   "grounded": true,
   "available": true or false,
   "redirectToOrganizer": true or false,
-  "sourcesUsed": ["event_overview" | "agenda" | "speakers" | "halls" | "venue_details" | "faqs" | "announcements" | "none"],
+  "sourcesUsed": ["event_overview" | "agenda" | "speakers" | "halls" | "venue_details" | "sponsors" | "policies" | "faqs" | "announcements" | "none"],
   "suggestedFollowUps": ["short follow-up question 1", "short follow-up question 2"]
 }`;
 
@@ -1422,6 +1510,748 @@ Output ONLY valid JSON matching:
     classification: classifyQaDeterministically(
       input.questionText,
       input.existingQuestions || []
+    ),
+    provider: 'fallback',
+    isConfigured: llmResult.isConfigured,
+  };
+}
+
+// --- 5. Autonomous AI Stage Host & Conversational Turn Engine ---
+
+export interface StageHostTurnInput {
+  transcript?: string;
+  behavior?: HostBehaviorType;
+  project?: Project | null;
+  approvedAnnouncements?: Announcement[];
+  conversationHistory?: HostConversationTurn[];
+  language?: string;
+  personality?: HostPersonality;
+  responseLength?: HostResponseLength;
+  apiKey?: string;
+}
+
+type PublicEventContext = NonNullable<ReturnType<typeof buildPublicEventContext>>;
+
+function isHinglishText(text: string): boolean {
+  return /\b(kya|kab|kahan|kaun|batao|bataiye|samay|shuru|agla|pichla|phir\s*se|dobara|abhi|yahan|wahan|khana|namaste|shukriya|dhanyawad|kripaya|hai|hain|kaise|kitne|baje|aaj|kal|kaunsa|kaunsi|chalu|khatam|boliye|suno)\b/i.test(
+    text
+  );
+}
+
+function detectHostLanguage(
+  transcript: string,
+  requestedLanguage?: string
+): { language: string; isHinglish: boolean } {
+  const reqNorm = (requestedLanguage || '').trim().toLowerCase();
+  const hinglishHint = reqNorm === 'hinglish' || isHinglishText(transcript);
+
+  if (transcript.trim()) {
+    const scriptLang = detectLanguageFromText(transcript, requestedLanguage || 'en-IN');
+    if (scriptLang !== 'en-IN') {
+      return { language: scriptLang, isHinglish: false };
+    }
+    if (hinglishHint) {
+      return { language: 'hi-IN', isHinglish: true };
+    }
+  }
+
+  if (reqNorm === 'hinglish') {
+    return { language: 'hi-IN', isHinglish: true };
+  }
+
+  return {
+    language: resolveSarvamLanguageCode(requestedLanguage || 'en-IN'),
+    isHinglish: false,
+  };
+}
+
+function inferHostBehavior(
+  transcript: string,
+  explicitBehavior?: HostBehaviorType
+): HostBehaviorType {
+  if (explicitBehavior && explicitBehavior !== 'conversational') {
+    return explicitBehavior;
+  }
+  const lower = transcript.toLowerCase().trim();
+  if (!lower) return explicitBehavior || 'welcome';
+
+  if (/\b(emergency|evacuate|fire|medical|first aid|safety|security|rules|policies|policy|सुरक्षा|நெருக்கடி)\b/.test(lower)) {
+    return 'safety';
+  }
+  if (/\b(delay|delayed|postpone|reschedule|schedule change|cancelled|canceled|shifted|late|देरी|தாமதம்)\b/.test(lower)) {
+    return 'schedule_change';
+  }
+  if (/\b(take a break|break announcement|lunch break|coffee break|tea break|refreshment break)\b/.test(lower)) {
+    return 'break';
+  }
+  if (/\b(welcome everyone|opening remarks|kick off|start the event|inaugurate)\b/.test(lower)) {
+    return 'welcome';
+  }
+  if (/\b(closing remarks|wrap up|conclude the event|thank everyone for coming|closing note)\b/.test(lower)) {
+    return 'closing';
+  }
+  if (/\b(introduce|intro for|welcome to the stage|call on stage)\b/.test(lower)) {
+    return 'speaker_intro';
+  }
+  if (/\b(transition to|move to the next session|up next on stage)\b/.test(lower)) {
+    return 'session_transition';
+  }
+  if (/\b(open q&a|audience q&a|take questions from the audience)\b/.test(lower)) {
+    return 'audience_qa';
+  }
+
+  return explicitBehavior || 'conversational';
+}
+
+function applyPersonalityAndLength(
+  coreText: string,
+  opts: {
+    personality: HostPersonality;
+    responseLength: HostResponseLength;
+    language: string;
+    isHinglish: boolean;
+    behavior: HostBehaviorType;
+  }
+): string {
+  const cleaned = coreText.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return cleaned;
+
+  const { personality, responseLength, language, isHinglish, behavior } = opts;
+
+  let styled = cleaned;
+  if (personality === 'energetic_mc' && behavior !== 'safety') {
+    if (language === 'hi-IN' && !isHinglish) {
+      styled = `ज़ोरदार स्वागत है! ${cleaned}`;
+    } else if (isHinglish) {
+      styled = `Doston, josh ke saath suniye! ${cleaned}`;
+    } else if (language === 'ta-IN') {
+      styled = `உற்சாகமான வணக்கம்! ${cleaned}`;
+    } else if (!/^(welcome|good|hello|greetings|attention|let's)/i.test(cleaned)) {
+      styled = `Here we go! ${cleaned}`;
+    }
+  } else if (personality === 'warm_conversational' && behavior === 'conversational') {
+    if (language === 'hi-IN' && !isHinglish && !cleaned.startsWith('नमस्ते')) {
+      styled = cleaned;
+    }
+  }
+
+  if (responseLength === 'short') {
+    const sentences = styled.split(/(?<=[.!?।])\s+/).filter(Boolean);
+    if (sentences.length > 2) {
+      return sentences.slice(0, 2).join(' ');
+    }
+  }
+
+  return styled;
+}
+
+function findHistoryReferencedEntities(
+  history: HostConversationTurn[],
+  publicCtx: PublicEventContext
+): {
+  speaker?: PublicEventContext['speakers'][number];
+  session?: PublicEventContext['agenda'][number];
+  hall?: PublicEventContext['halls'][number];
+} {
+  const recentText = history
+    .slice(-4)
+    .map((t) => t.text)
+    .join(' ')
+    .toLowerCase();
+
+  const speaker = publicCtx.speakers.find(
+    (s) =>
+      recentText.includes(s.name.toLowerCase()) ||
+      (s.sessionTitle && recentText.includes(s.sessionTitle.toLowerCase()))
+  );
+  const session = publicCtx.agenda.find(
+    (a) =>
+      recentText.includes(a.title.toLowerCase()) ||
+      (a.speaker && recentText.includes(a.speaker.toLowerCase()))
+  );
+  const hall = publicCtx.halls.find((h) => recentText.includes(h.name.toLowerCase()));
+
+  return { speaker, session, hall };
+}
+
+function runStageHostTurnDeterministically(
+  input: StageHostTurnInput,
+  publicCtx: PublicEventContext | null,
+  language: string,
+  isHinglish: boolean,
+  behavior: HostBehaviorType
+): HostTurnResponse {
+  const personality: HostPersonality = input.personality || 'warm_conversational';
+  const responseLength: HostResponseLength = input.responseLength || 'medium';
+  const transcript = (input.transcript || '').trim();
+  const lower = transcript.toLowerCase();
+  const history = input.conversationHistory || [];
+
+  const formatHostResponse = (
+    partial: Omit<HostTurnResponse, 'language' | 'behavior'> & {
+      behavior?: HostBehaviorType;
+    }
+  ): HostTurnResponse => ({
+    ...partial,
+    spokenText: applyPersonalityAndLength(partial.spokenText, {
+      personality,
+      responseLength,
+      language,
+      isHinglish,
+      behavior: partial.behavior || behavior,
+    }),
+    language,
+    behavior: partial.behavior || behavior,
+  });
+
+  if (!publicCtx) {
+    return formatHostResponse({
+      spokenText: isHinglish
+        ? 'Maaf kijiye, abhi official event details load nahi hui hain. Kripya Event Help Desk par organizers se sampark karein.'
+        : localizedUnavailableMessage(language),
+      grounded: true,
+      available: false,
+      redirectToOrganizer: true,
+      sourcesUsed: ['none'],
+      followUpPrompt: null,
+      requiresConfirmation: false,
+    });
+  }
+
+  const helpDesk = publicCtx.venueDetails?.helpDeskLocation || 'the Event Help Desk';
+  const venueName = publicCtx.venueDetails?.venueName || publicCtx.locationOrPlatform || 'the main venue';
+
+  // 1. Refuse private/operational queries strictly
+  if (
+    /\b(vendor|catering invoice|volunteer phone|volunteer contact|private incident|internal note|speaker phone|speaker email|budget|salary|payout|backstage incident)\b/.test(
+      lower
+    )
+  ) {
+    return formatHostResponse({
+      spokenText: isHinglish
+        ? `Yeh internal operational jaankari public stage par share nahi ki ja sakti. Kripya ${helpDesk} par organizers se sampark karein.`
+        : localizedUnavailableMessage(language, helpDesk),
+      grounded: true,
+      available: false,
+      redirectToOrganizer: true,
+      sourcesUsed: ['none'],
+      followUpPrompt: 'Would you like the public schedule or venue directions instead?',
+      requiresConfirmation: false,
+    });
+  }
+
+  // 2. Multi-turn repeat requests
+  if (
+    /\b(repeat that|say that again|one more time|pardon|come again|repeat please|dobara|phir se|fir se|दोबारा|फिर से|மீண்டும்)\b/.test(
+      lower
+    )
+  ) {
+    const lastHostTurn = [...history].reverse().find((t) => t.role === 'host' && t.text.trim());
+    if (lastHostTurn) {
+      const prefix =
+        language === 'hi-IN' && !isHinglish
+          ? 'ज़रूर, मैं दोहराती हूँ: '
+          : isHinglish
+            ? 'Bilkul, main phir se bata deta hoon: '
+            : language === 'ta-IN'
+              ? 'நிச்சயமாக, மீண்டும் கூறுகிறேன்: '
+              : 'Of course, let me repeat that: ';
+      return formatHostResponse({
+        spokenText: `${prefix}${lastHostTurn.text}`,
+        grounded: true,
+        available: true,
+        redirectToOrganizer: false,
+        sourcesUsed: ['conversation_history'],
+        followUpPrompt: 'Would you like any other details about this?',
+        requiresConfirmation: false,
+      });
+    }
+  }
+
+  const liveSession = publicCtx.agenda.find((a) => a.status === 'live');
+  const nextSession = publicCtx.agenda.find((a) => a.status === 'upcoming' || a.status === 'delayed') || publicCtx.agenda[0];
+  const delayedSessions = publicCtx.agenda.filter((a) => a.status === 'delayed' || a.status === 'cancelled');
+  const delayedSpeakers = publicCtx.speakers.filter((s) => s.status === 'delayed' || s.status === 'unavailable');
+
+  // 3. Dedicated Stage Host Behaviors
+  if (behavior === 'welcome') {
+    const firstSess = liveSession || nextSession;
+    const regLoc = publicCtx.venueDetails?.registrationLocation;
+    let text = '';
+    if (language === 'hi-IN' && !isHinglish) {
+      text = `${publicCtx.title} में आप सभी का हार्दिक स्वागत है! आज हम ${venueName} में एकत्र हुए हैं।${regLoc ? ` पंजीकरण और बैज ${regLoc} पर उपलब्ध हैं।` : ''}${firstSess ? ` हमारा पहला मुख्य सत्र "${firstSess.title}" ${firstSess.speaker} के साथ ${firstSess.time} पर ${firstSess.stage} में है।` : ''}`;
+    } else if (isHinglish) {
+      text = `${publicCtx.title} mein aap sabhi ka swagat hai! Aaj hum ${venueName} mein mil rahe hain.${regLoc ? ` Registration aur badge pickup ${regLoc} par hai.` : ''}${firstSess ? ` Hamara agla session "${firstSess.title}" ${firstSess.speaker} ke saath ${firstSess.time} baje ${firstSess.stage} mein shuru hoga.` : ''}`;
+    } else if (language === 'ta-IN') {
+      text = `${publicCtx.title} நிகழ்விற்கு உங்கள் அனைவரையும் அன்புடன் வரவேற்கிறோம்! ${venueName}-இல் நாம் இணைந்துள்ளோம்.${firstSess ? ` "${firstSess.title}" அமர்வு ${firstSess.speaker} உடன் ${firstSess.time} மணிக்கு ${firstSess.stage}-இல் நடைபெறுகிறது.` : ''}`;
+    } else {
+      text = `Welcome everyone to ${publicCtx.title} here at ${venueName}! We are thrilled to have you with us${publicCtx.date ? ` on ${publicCtx.date}` : ''}.${regLoc && responseLength !== 'short' ? ` If you still need your badge, registration is open at ${regLoc}.` : ''}${firstSess ? ` Up ${firstSess.status === 'live' ? 'now' : 'next'}, we have "${firstSess.title}" with ${firstSess.speaker} at ${firstSess.time} in ${firstSess.stage}.` : ''}`;
+    }
+    return formatHostResponse({
+      spokenText: text,
+      grounded: true,
+      available: true,
+      redirectToOrganizer: false,
+      sourcesUsed: ['event_overview', ...(firstSess ? (['agenda'] as const) : []), ...(regLoc ? (['venue_details'] as const) : [])],
+      followUpPrompt: 'Ask me about the agenda, speakers, Wi-Fi, or hall directions anytime.',
+      requiresConfirmation: false,
+    });
+  }
+
+  if (behavior === 'speaker_intro') {
+    const mentionedSpeaker =
+      publicCtx.speakers.find(
+        (s) =>
+          lower.includes(s.name.toLowerCase()) ||
+          s.name
+            .toLowerCase()
+            .split(/\s+/)
+            .some((part) => part.length >= 4 && lower.includes(part))
+      ) ||
+      (liveSession
+        ? publicCtx.speakers.find((s) => s.name.toLowerCase() === liveSession.speaker.toLowerCase())
+        : undefined) ||
+      (nextSession
+        ? publicCtx.speakers.find((s) => s.name.toLowerCase() === nextSession.speaker.toLowerCase())
+        : undefined) ||
+      publicCtx.speakers[0];
+
+    if (!mentionedSpeaker) {
+      return formatHostResponse({
+        spokenText: localizedUnavailableMessage(language, helpDesk),
+        grounded: true,
+        available: false,
+        redirectToOrganizer: true,
+        sourcesUsed: ['none'],
+        followUpPrompt: null,
+        requiresConfirmation: false,
+      });
+    }
+
+    const roleLine = [mentionedSpeaker.title, mentionedSpeaker.company].filter(Boolean).join(' at ');
+    const bioLine = responseLength === 'detailed' && mentionedSpeaker.bio ? ` ${mentionedSpeaker.bio}` : '';
+    let text = '';
+    if (language === 'hi-IN' && !isHinglish) {
+      text = `कृपया मंच पर स्वागत कीजिए ${mentionedSpeaker.name}${roleLine ? ` (${roleLine})` : ''} का, जो ${mentionedSpeaker.stage} में "${mentionedSpeaker.sessionTitle}" सत्र प्रस्तुत कर रहे हैं।${bioLine}`;
+    } else if (isHinglish) {
+      text = `Kripya taaliyon ke saath swagat karein ${mentionedSpeaker.name}${roleLine ? ` (${roleLine})` : ''} ka, jo ${mentionedSpeaker.stage} mein "${mentionedSpeaker.sessionTitle}" session le rahe hain (${mentionedSpeaker.timeSlot}).${bioLine}`;
+    } else if (language === 'ta-IN') {
+      text = `${mentionedSpeaker.stage}-இல் "${mentionedSpeaker.sessionTitle}" என்ற தலைப்பில் உரையாற்ற ${mentionedSpeaker.name}${roleLine ? ` (${roleLine})` : ''} அவர்களை அன்புடன் மேடைக்கு அழைக்கிறோம்!${bioLine}`;
+    } else {
+      text = `Please join me in welcoming ${mentionedSpeaker.name}${roleLine ? `, ${roleLine}` : ''}, to ${mentionedSpeaker.stage} for "${mentionedSpeaker.sessionTitle}" at ${mentionedSpeaker.timeSlot}.${bioLine}`;
+    }
+
+    return formatHostResponse({
+      spokenText: text,
+      grounded: true,
+      available: true,
+      redirectToOrganizer: false,
+      sourcesUsed: ['speakers', 'agenda'],
+      followUpPrompt: 'Would you like to submit a question for this speaker?',
+      requiresConfirmation: false,
+    });
+  }
+
+  if (behavior === 'session_transition') {
+    const completed = [...publicCtx.agenda].reverse().find((a) => a.status === 'completed');
+    const upcoming = nextSession || liveSession;
+    if (!upcoming) {
+      return formatHostResponse({
+        spokenText: localizedUnavailableMessage(language, helpDesk),
+        grounded: true,
+        available: false,
+        redirectToOrganizer: true,
+        sourcesUsed: ['none'],
+        followUpPrompt: null,
+        requiresConfirmation: false,
+      });
+    }
+    let text = '';
+    if (language === 'hi-IN' && !isHinglish) {
+      text = `${completed ? `"${completed.title}" के लिए ${completed.speaker} का धन्यवाद। ` : ''}अब हम अपने अगले सत्र की ओर बढ़ते हैं: "${upcoming.title}" ${upcoming.speaker} के साथ ${upcoming.time} पर ${upcoming.stage} में।`;
+    } else if (isHinglish) {
+      text = `${completed ? `"${completed.title}" ke liye ${completed.speaker} ka bahut shukriya. ` : ''}Ab hamara agla session "${upcoming.title}" ${upcoming.speaker} ke saath ${upcoming.time} baje ${upcoming.stage} mein shuru hone ja raha hai.`;
+    } else if (language === 'ta-IN') {
+      text = `${completed ? `"${completed.title}" அமர்விற்கு ${completed.speaker} அவர்களுக்கு நன்றி. ` : ''}அடுத்ததாக "${upcoming.title}" அமர்வு ${upcoming.speaker} உடன் ${upcoming.time} மணிக்கு ${upcoming.stage}-இல் தொடங்குகிறது.`;
+    } else {
+      text = `${completed ? `Thank you to ${completed.speaker} for "${completed.title}". ` : ''}We are now transitioning to "${upcoming.title}" with ${upcoming.speaker} at ${upcoming.time} in ${upcoming.stage}. Please take your seats.`;
+    }
+    return formatHostResponse({
+      spokenText: text,
+      grounded: true,
+      available: true,
+      redirectToOrganizer: false,
+      sourcesUsed: ['agenda'],
+      followUpPrompt: 'Need directions to this hall?',
+      requiresConfirmation: false,
+    });
+  }
+
+  if (behavior === 'break') {
+    const cafe = publicCtx.venueDetails?.cafeteriaLocation;
+    const resume = publicCtx.agenda.find((a) => a.status === 'upcoming');
+    let text = '';
+    if (language === 'hi-IN' && !isHinglish) {
+      text = `अब हम एक छोटे रिफ्रेशमेंट और नेटवर्किंग ब्रेक के लिए रुक रहे हैं।${cafe ? ` भोजन और कॉफ़ी ${cafe} में उपलब्ध है।` : ''}${resume ? ` अगला सत्र "${resume.title}" ${resume.time} पर ${resume.stage} में शुरू होगा।` : ''}`;
+    } else if (isHinglish) {
+      text = `Ab ek chhota refreshment aur networking break hai.${cafe ? ` Khana aur coffee ${cafe} mein milegi.` : ''}${resume ? ` Agla session "${resume.title}" ${resume.time} baje ${resume.stage} mein shuru hoga.` : ''}`;
+    } else if (language === 'ta-IN') {
+      text = `இப்போது சிறிய இடைவேளை.${cafe ? ` உணவு மற்றும் தேநீர் ${cafe}-இல் ஏற்பாடு செய்யப்பட்டுள்ளது.` : ''}${resume ? ` அடுத்த அமர்வு "${resume.title}" ${resume.time} மணிக்கு ${resume.stage}-இல் தொடங்கும்.` : ''}`;
+    } else {
+      text = `We are now taking a short networking and refreshment break.${cafe ? ` Food and beverages are available at ${cafe}.` : ''}${resume ? ` Sessions resume at ${resume.time} in ${resume.stage} with "${resume.title}".` : ''}`;
+    }
+    return formatHostResponse({
+      spokenText: text,
+      grounded: true,
+      available: true,
+      redirectToOrganizer: false,
+      sourcesUsed: cafe ? ['venue_details', 'agenda'] : ['agenda'],
+      followUpPrompt: 'Want to check the sponsors or upcoming sessions during the break?',
+      requiresConfirmation: false,
+    });
+  }
+
+  if (behavior === 'schedule_change') {
+    const approvedUpdates = publicCtx.approvedAnnouncements.filter(
+      (a) => a.type === 'schedule_change' || a.type === 'venue_change'
+    );
+    if (approvedUpdates.length > 0) {
+      const latest = approvedUpdates[0];
+      return formatHostResponse({
+        spokenText: latest.script,
+        grounded: true,
+        available: true,
+        redirectToOrganizer: false,
+        sourcesUsed: ['announcements'],
+        followUpPrompt: 'Would you like to view the rest of the updated schedule?',
+        requiresConfirmation: false,
+      });
+    }
+    if (delayedSessions.length > 0 || delayedSpeakers.length > 0) {
+      const details = delayedSessions.length > 0
+        ? delayedSessions.map((s) => `"${s.title}" (${s.stage}) is currently marked ${s.status} at ${s.time}`).join('; ')
+        : delayedSpeakers.map((sp) => `${sp.name}'s session "${sp.sessionTitle}" is marked ${sp.status}${sp.delayMinutes ? ` by ${sp.delayMinutes} minutes` : ''}`).join('; ');
+      return formatHostResponse({
+        spokenText:
+          language === 'hi-IN' && !isHinglish
+            ? `समय-सारिणी अपडेट: ${details}। कृपया नवीनतम जानकारी के लिए ${helpDesk} से जांच करें।`
+            : isHinglish
+              ? `Schedule update: ${details}. Confirmed updates ke liye ${helpDesk} par pooch sakte hain.`
+              : `Schedule update: ${details}. Please check with ${helpDesk} if you need any assistance.`,
+        grounded: true,
+        available: true,
+        redirectToOrganizer: false,
+        sourcesUsed: delayedSessions.length > 0 ? ['agenda'] : ['speakers'],
+        followUpPrompt: 'Should we check what is happening next?',
+        requiresConfirmation: true,
+      });
+    }
+    return formatHostResponse({
+      spokenText: isHinglish
+        ? `Abhi koi approved schedule change announce nahi hua hai. Confirm karne ke liye ${helpDesk} par organizers se poochhein.`
+        : `There are currently no approved schedule changes listed in the official guide. Please confirm any changes with the organizers at ${helpDesk}.`,
+      grounded: true,
+      available: false,
+      redirectToOrganizer: true,
+      sourcesUsed: ['none'],
+      followUpPrompt: null,
+      requiresConfirmation: true,
+    });
+  }
+
+  if (behavior === 'closing') {
+    const sponsorNames = publicCtx.sponsors.slice(0, 4).map((s) => s.name).join(', ');
+    let text = '';
+    if (language === 'hi-IN' && !isHinglish) {
+      text = `${publicCtx.title} में शामिल होने के लिए आप सभी प्रतिभागियों और वक्ताओं का हृदय से धन्यवाद!${sponsorNames ? ` हमारे प्रायोजकों ${sponsorNames} का विशेष आभार।` : ''} किसी भी सहायता के लिए ${helpDesk} उपलब्ध है।`;
+    } else if (isHinglish) {
+      text = `${publicCtx.title} mein aane ke liye sabhi attendees aur speakers ka bahut-bahut shukriya!${sponsorNames ? ` Hamare sponsors ${sponsorNames} ka bhi dhanyawad.` : ''} Kisi bhi madad ke liye ${helpDesk} par sampark karein.`;
+    } else if (language === 'ta-IN') {
+      text = `${publicCtx.title} நிகழ்வில் பங்கேற்ற அனைவருக்கும் மனமார்ந்த நன்றி!${sponsorNames ? ` எங்கள் ஆதரவாளர்கள் ${sponsorNames} அவர்களுக்கும் நன்றி.` : ''} உதவிக்கு ${helpDesk}-ஐ அணுகவும்.`;
+    } else {
+      text = `Thank you all for being part of ${publicCtx.title} at ${venueName}! A huge thank you to our speakers and attendees for making this memorable.${sponsorNames ? ` Special thanks to our partners and sponsors: ${sponsorNames}.` : ''} Safe travels, and visit ${helpDesk} if you need anything before heading out.`;
+    }
+    return formatHostResponse({
+      spokenText: text,
+      grounded: true,
+      available: true,
+      redirectToOrganizer: false,
+      sourcesUsed: sponsorNames ? ['event_overview', 'sponsors'] : ['event_overview'],
+      followUpPrompt: null,
+      requiresConfirmation: false,
+    });
+  }
+
+  if (behavior === 'safety') {
+    const emergency = publicCtx.venueDetails?.emergencyContact;
+    const rules = [...(publicCtx.policies || []), ...(publicCtx.venueDetails?.rules || [])].filter(Boolean);
+    if (!emergency && rules.length === 0 && !publicCtx.venueDetails?.helpDeskLocation) {
+      return formatHostResponse({
+        spokenText: localizedUnavailableMessage(language, helpDesk),
+        grounded: true,
+        available: false,
+        redirectToOrganizer: true,
+        sourcesUsed: ['none'],
+        followUpPrompt: null,
+        requiresConfirmation: false,
+      });
+    }
+    const parts = [
+      `For assistance or safety support, please visit ${helpDesk}.`,
+      emergency ? `Emergency contact: ${emergency}.` : '',
+      rules.length > 0 ? `Venue guidelines: ${rules.slice(0, 3).join('; ')}.` : '',
+    ].filter(Boolean);
+    return formatHostResponse({
+      spokenText:
+        language === 'hi-IN' && !isHinglish
+          ? `सुरक्षा एवं सहायता सूचना: कृपया ${helpDesk} से संपर्क करें।${emergency ? ` आपातकालीन संपर्क: ${emergency}।` : ''}${rules.length > 0 ? ` मुख्य नियम: ${rules.slice(0, 2).join('; ')}।` : ''}`
+          : isHinglish
+            ? `Safety aur help ke liye ${helpDesk} par jayein.${emergency ? ` Emergency contact: ${emergency}.` : ''}${rules.length > 0 ? ` Venue rules: ${rules.slice(0, 2).join('; ')}.` : ''}`
+            : parts.join(' '),
+      grounded: true,
+      available: true,
+      redirectToOrganizer: false,
+      sourcesUsed: rules.length > 0 ? ['policies', 'venue_details'] : ['venue_details'],
+      followUpPrompt: 'Would you like directions to the Help Desk?',
+      requiresConfirmation: false,
+    });
+  }
+
+  if (behavior === 'audience_qa' && (!transcript || /\b(open q&a|audience q&a|take questions)\b/.test(lower))) {
+    const targetSession = liveSession || nextSession;
+    return formatHostResponse({
+      spokenText:
+        language === 'hi-IN' && !isHinglish
+          ? `अब हम${targetSession ? ` "${targetSession.title}" सत्र के लिए` : ''} ऑडियंस प्रश्नोत्तर सत्र शुरू कर रहे हैं। कृपया अपना प्रश्न पूछें!`
+          : isHinglish
+            ? `Ab hum${targetSession ? ` "${targetSession.title}" ke liye` : ''} audience Q&A shuru kar rahe hain. Apna sawaal zaroor poochhein!`
+            : `We are now opening the floor for Audience Q&A${targetSession ? ` on "${targetSession.title}" with ${targetSession.speaker}` : ''}. Go ahead with your question!`,
+      grounded: true,
+      available: true,
+      redirectToOrganizer: false,
+      sourcesUsed: targetSession ? ['agenda'] : ['event_overview'],
+      followUpPrompt: 'Ask your question about the session, speakers, or event logistics.',
+      requiresConfirmation: false,
+    });
+  }
+
+  // 4. Conversational / Audience Q&A Grounded Answering (supports follow-ups, Hinglish, Hindi, Tamil, English)
+  // Check follow-up references against conversationHistory first
+  const isFollowUp =
+    /\b(which hall|where is it|what time|when is it|who is speaking|tell me more|more about|about that|uske baad|kahan hai|kab hai|kaun bol)\b/.test(
+      lower
+    ) && history.length > 0;
+
+  if (isFollowUp) {
+    const histRef = findHistoryReferencedEntities(history, publicCtx);
+    if (histRef.session) {
+      const s = histRef.session;
+      const hallObj = publicCtx.halls.find((h) => h.name.toLowerCase() === s.stage.toLowerCase());
+      return formatHostResponse({
+        spokenText: isHinglish
+          ? `"${s.title}" session ${s.time}${s.endTime ? ` se ${s.endTime}` : ''} tak ${s.stage}${hallObj?.zone ? ` (${hallObj.zone})` : ''} mein hai, aur speaker ${s.speaker} hain.`
+          : `"${s.title}" with ${s.speaker} is scheduled at ${s.time}${s.endTime ? `–${s.endTime}` : ''} in ${s.stage}${hallObj?.zone ? ` (${hallObj.zone})` : ''}. Its current status is ${s.status}.`,
+        grounded: true,
+        available: true,
+        redirectToOrganizer: false,
+        sourcesUsed: ['conversation_history', 'agenda', ...(hallObj ? (['halls'] as const) : [])],
+        followUpPrompt: 'Would you like to know what session comes after that?',
+        requiresConfirmation: false,
+      });
+    }
+    if (histRef.speaker) {
+      const sp = histRef.speaker;
+      return formatHostResponse({
+        spokenText: `${sp.name} (${sp.title}, ${sp.company}) is speaking on "${sp.sessionTitle}" at ${sp.timeSlot} in ${sp.stage}.${sp.bio ? ` ${sp.bio}` : ''}`,
+        grounded: true,
+        available: true,
+        redirectToOrganizer: false,
+        sourcesUsed: ['conversation_history', 'speakers'],
+        followUpPrompt: null,
+        requiresConfirmation: false,
+      });
+    }
+  }
+
+  // Hinglish / Hindi / Tamil / English direct factual checks
+  // Registration & badge pickup
+  if (/\b(register|registration|badge|check-in|checkin|पंजीकरण|பதிவு)\b/.test(lower)) {
+    if (publicCtx.venueDetails?.registrationLocation) {
+      return formatHostResponse({
+        spokenText: isHinglish
+          ? `Registration aur badge pickup ${publicCtx.venueDetails.registrationLocation} par hai.${publicCtx.venueDetails.eventTimings ? ` Event timings: ${publicCtx.venueDetails.eventTimings}.` : ''}`
+          : `Registration and badge pickup is at ${publicCtx.venueDetails.registrationLocation}.${publicCtx.venueDetails.eventTimings ? ` Event timings are ${publicCtx.venueDetails.eventTimings}.` : ''}`,
+        grounded: true,
+        available: true,
+        redirectToOrganizer: false,
+        sourcesUsed: ['venue_details'],
+        followUpPrompt: 'Need the Wi-Fi details or today’s schedule?',
+        requiresConfirmation: false,
+      });
+    }
+  }
+
+  // Sponsors / partners
+  if (/\b(sponsor|sponsors|partner|partners|booth|expo|exhibitor|प्रायोजक)\b/.test(lower)) {
+    if (publicCtx.sponsors.length > 0) {
+      const list = publicCtx.sponsors
+        .map((sp) => `${sp.name} (${sp.tier}${sp.boothLocation ? `, ${sp.boothLocation}` : ''})`)
+        .join(', ');
+      return formatHostResponse({
+        spokenText: isHinglish
+          ? `Hamare official sponsors aur partners hain: ${list}.`
+          : `Our official event sponsors and partners are ${list}.`,
+        grounded: true,
+        available: true,
+        redirectToOrganizer: false,
+        sourcesUsed: ['sponsors'],
+        followUpPrompt: 'Would you like details on any specific session or booth?',
+        requiresConfirmation: false,
+      });
+    }
+    return formatHostResponse({
+      spokenText: localizedUnavailableMessage(language, helpDesk),
+      grounded: true,
+      available: false,
+      redirectToOrganizer: true,
+      sourcesUsed: ['none'],
+      followUpPrompt: null,
+      requiresConfirmation: false,
+    });
+  }
+
+  // Delegate to grounded deterministic Q&A for Wi-Fi, food, help desk, rules/policies, FAQs, speakers, agenda, halls
+  const qaQuery =
+    isHinglish && /\b(agla|next)\b/.test(lower)
+      ? 'what is the next session schedule'
+      : isHinglish && /\b(wifi|wi-fi)\b/.test(lower)
+        ? 'wifi password'
+        : isHinglish && /\b(khana|lunch|food|coffee)\b/.test(lower)
+          ? 'where is cafeteria food'
+          : transcript || 'show current and upcoming schedule';
+
+  const qaFallback = answerAudienceDeterministically(qaQuery, publicCtx, language);
+  const mappedSources = qaFallback.sourcesUsed as HostTurnResponse['sourcesUsed'];
+
+  return formatHostResponse({
+    spokenText:
+      !qaFallback.available && isHinglish
+        ? `Maaf kijiye, yeh jaankari official event guide mein available nahi hai. Kripya ${helpDesk} par organizers se sampark karein.`
+        : qaFallback.answer,
+    grounded: qaFallback.grounded,
+    available: qaFallback.available,
+    redirectToOrganizer: qaFallback.redirectToOrganizer,
+    sourcesUsed: mappedSources,
+    followUpPrompt: qaFallback.suggestedFollowUps?.[0] || null,
+    requiresConfirmation: false,
+  });
+}
+
+export async function runStageHostTurn(input: StageHostTurnInput): Promise<{
+  response: HostTurnResponse;
+  provider: 'sarvam_ai' | 'fallback';
+  isConfigured: boolean;
+}> {
+  const transcript = (input.transcript || '').trim();
+  const { language: effectiveLang, isHinglish } = detectHostLanguage(transcript, input.language);
+  const behavior = inferHostBehavior(transcript, input.behavior);
+  const personality: HostPersonality = input.personality || 'warm_conversational';
+  const responseLength: HostResponseLength = input.responseLength || 'medium';
+  const publicContext = buildPublicEventContext(input.project, input.approvedAnnouncements || []);
+  const helpDesk = publicContext?.venueDetails?.helpDeskLocation || 'the Event Help Desk';
+
+  const personalityGuide: Record<HostPersonality, string> = {
+    warm_conversational:
+      'Warm, welcoming, natural, and conversational — like a gracious live host chatting with guests.',
+    energetic_mc:
+      'High-energy, enthusiastic, charismatic live Master of Ceremonies with crisp stage presence.',
+    concise_professional:
+      'Calm, authoritative, executive, and crisp — zero fluff, broadcast-grade clarity.',
+  };
+
+  const lengthGuide: Record<HostResponseLength, string> = {
+    short: '1-2 crisp spoken sentences (~20-40 words).',
+    medium: '2-4 natural spoken sentences (~45-90 words).',
+    detailed: 'Comprehensive spoken explanation (~90-150 words) including relevant speaker bio, hall zone, or logistics.',
+  };
+
+  const systemPrompt = `You are Nova Thorne, the Live Autonomous AI Event Host & MC for "${publicContext?.title || 'this event'}".
+Behavior Mode: ${behavior}
+Personality: ${personality} (${personalityGuide[personality]})
+Target Length: ${responseLength} (${lengthGuide[responseLength]})
+Response Language: ${effectiveLang} (${LANGUAGE_LABELS[effectiveLang] || effectiveLang})${isHinglish ? ' — Reply in natural conversational Hinglish (friendly Hindi-English mix matching the user).' : ''}
+
+STRICT GROUNDING, SAFETY & PRIVACY RULES:
+1. Base EVERY factual statement ONLY on the Public Event Knowledge Base JSON below and the Conversation History.
+2. NEVER invent or guess speaker names, bios, companies, timings, halls, directions, sponsors, policies, Wi-Fi credentials, or announcements.
+3. NEVER reveal private operational incidents, internal notes, volunteer contacts/schedules, vendor contacts/delays, or speaker emails/phone numbers.
+4. Only reference announcements in "approvedAnnouncements". Never reference unapproved drafts.
+5. If requested information is missing from the Public Event Knowledge Base JSON or involves private operational data, set "available": false, "redirectToOrganizer": true, "sourcesUsed": ["none"], and politely explain in "${effectiveLang}" that verified details are unavailable and direct them to ${helpDesk}.
+6. Write "spokenText" as clean, natural spoken prose ready for text-to-speech playback (no markdown bullets, asterisks, or brackets).
+7. Set "requiresConfirmation": true ONLY if asked to announce an unapproved schedule/venue change or emergency alert not present in "approvedAnnouncements"; otherwise false.
+
+Public Event Knowledge Base JSON:
+${JSON.stringify(publicContext, null, 2)}
+
+Output ONLY valid JSON matching:
+{
+  "spokenText": "natural spoken response in ${effectiveLang}",
+  "language": "${effectiveLang}",
+  "behavior": "${behavior}",
+  "grounded": true,
+  "available": true or false,
+  "redirectToOrganizer": true or false,
+  "sourcesUsed": ["event_overview" | "agenda" | "speakers" | "halls" | "venue_details" | "sponsors" | "policies" | "faqs" | "announcements" | "conversation_history" | "none"],
+  "followUpPrompt": "short optional spoken follow-up prompt or null",
+  "requiresConfirmation": true or false
+}`;
+
+  const historyMessages: { role: 'user' | 'assistant'; content: string }[] = (
+    input.conversationHistory || []
+  )
+    .slice(-10)
+    .filter((t) => typeof t.text === 'string' && t.text.trim().length > 0)
+    .map((t) => ({
+      role: t.role === 'host' ? ('assistant' as const) : ('user' as const),
+      content: t.role === 'system' ? `[Stage Context] ${t.text}` : t.text,
+    }));
+
+  const userTurnPrompt =
+    transcript ||
+    `Deliver a ${behavior} stage host segment in ${effectiveLang} (${responseLength} length, ${personality} tone) using only verified public event details.`;
+
+  const llmResult = await callSarvamChatCompletion({
+    model: 'sarvam-105b',
+    messages: [
+      { role: 'system', content: systemPrompt },
+      ...historyMessages,
+      { role: 'user', content: userTurnPrompt },
+    ],
+    temperature: personality === 'energetic_mc' ? 0.35 : 0.2,
+    max_tokens: responseLength === 'short' ? 450 : responseLength === 'detailed' ? 1100 : 750,
+    jsonMode: true,
+    overrideApiKey: input.apiKey,
+  });
+
+  if (llmResult.success && llmResult.content) {
+    const parsed = extractAndParseJson(llmResult.content);
+    const validated = HostTurnResponseSchema.safeParse(parsed);
+    if (validated.success) {
+      return {
+        response: validated.data,
+        provider: 'sarvam_ai',
+        isConfigured: llmResult.isConfigured,
+      };
+    }
+  }
+
+  return {
+    response: runStageHostTurnDeterministically(
+      input,
+      publicContext,
+      effectiveLang,
+      isHinglish,
+      behavior
     ),
     provider: 'fallback',
     isConfigured: llmResult.isConfigured,

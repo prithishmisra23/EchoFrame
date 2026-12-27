@@ -2,7 +2,9 @@
 
 import React, { useMemo, useState } from 'react';
 import { useEchoFrame } from '@/lib/store';
-import { EventConflict, EventLifecycleStatus, Incident } from '@/lib/types';
+import { useOptionalAuth } from '@/lib/auth';
+import { EventConflict, EventLifecycleStatus, Incident, Project } from '@/lib/types';
+import { AutopilotBriefing } from './AutopilotBriefing';
 import {
   computeEventHealth,
   deriveEventLifecycleStatus,
@@ -42,6 +44,7 @@ import {
   GitBranch,
   MapPin,
   Mic2,
+  QrCode,
   Radio,
   ShieldAlert,
   Sparkles,
@@ -132,11 +135,15 @@ type AttentionItem =
       conflict: EventConflict;
     };
 
-export function OverviewScreen() {
+export interface OverviewScreenProps {
+  onOpenQrShare?: (project: Project) => void;
+}
+
+export function OverviewScreen({ onOpenQrShare }: OverviewScreenProps = {}) {
   const {
-    projects,
     selectedProjectId,
     setSelectedProjectId,
+    getVisibleProjectsForUser,
     tasks,
     incidents,
     proposals,
@@ -149,12 +156,18 @@ export function OverviewScreen() {
     approveTask,
   } = useEchoFrame();
 
+  const auth = useOptionalAuth();
+  const visibleProjects = useMemo(
+    () => getVisibleProjectsForUser(auth?.user?.id),
+    [getVisibleProjectsForUser, auth?.user?.id]
+  );
+
   const { toast } = useToast();
   const [activityFilter, setActivityFilter] = useState<'all' | 'incidents' | 'schedule' | 'approvals'>('all');
 
   const activeProject = useMemo(
-    () => projects.find((p) => p.id === selectedProjectId) || projects[0],
-    [projects, selectedProjectId]
+    () => visibleProjects.find((p) => p.id === selectedProjectId) || visibleProjects[0],
+    [visibleProjects, selectedProjectId]
   );
 
   const lifecycleStatus = deriveEventLifecycleStatus(activeProject);
@@ -304,7 +317,7 @@ export function OverviewScreen() {
                 containerClassName="sm:w-64 flex-shrink-0"
                 className="h-8 text-xs"
               >
-                {projects.map((p) => (
+                {visibleProjects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.title}
                   </option>
@@ -331,6 +344,32 @@ export function OverviewScreen() {
             <Button
               variant="primary"
               size="sm"
+              leftIcon={<Radio className="h-3.5 w-3.5" />}
+              onClick={() => setActiveTab('stage-host')}
+            >
+              Launch AI Host
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<QrCode className="h-3.5 w-3.5" />}
+              onClick={() => {
+                if (onOpenQrShare) {
+                  onOpenQrShare(activeProject);
+                } else {
+                  window.open(
+                    `/event/${encodeURIComponent(activeProject.id)}`,
+                    '_blank',
+                    'noopener,noreferrer'
+                  );
+                }
+              }}
+            >
+              Public Link / QR
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
               leftIcon={<Mic2 className="h-3.5 w-3.5" />}
               onClick={() => setActiveTab('voice-inbox')}
             >
@@ -343,14 +382,6 @@ export function OverviewScreen() {
               onClick={() => setActiveTab('operations')}
             >
               Report Incident
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              leftIcon={<Radio className="h-3.5 w-3.5" />}
-              onClick={() => setActiveTab('stage-host')}
-            >
-              Stage Console
             </Button>
             <Button
               variant="ghost"
@@ -423,6 +454,9 @@ export function OverviewScreen() {
           />
         </div>
       </section>
+
+      {/* Section B2: Event Autopilot Briefing */}
+      <AutopilotBriefing project={activeProject} onNavigateTab={setActiveTab} />
 
       {/* Section C: Needs Attention (most prominent operational section) */}
       <Card

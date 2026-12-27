@@ -124,6 +124,8 @@ export const AudienceAssistantSchema = z.object({
         'speakers',
         'halls',
         'venue_details',
+        'sponsors',
+        'policies',
         'faqs',
         'announcements',
         'none',
@@ -131,6 +133,56 @@ export const AudienceAssistantSchema = z.object({
     )
     .default([]),
   suggestedFollowUps: z.array(z.string()).default([]),
+});
+
+export const HostBehaviorSchema = z.enum([
+  'welcome',
+  'speaker_intro',
+  'session_transition',
+  'audience_qa',
+  'break',
+  'schedule_change',
+  'closing',
+  'safety',
+  'conversational',
+]);
+
+export const HostPersonalitySchema = z.enum([
+  'warm_conversational',
+  'energetic_mc',
+  'concise_professional',
+]);
+
+export const HostResponseLengthSchema = z.enum([
+  'short',
+  'medium',
+  'detailed',
+]);
+
+export const HostSourceSchema = z.enum([
+  'event_overview',
+  'agenda',
+  'speakers',
+  'halls',
+  'venue_details',
+  'sponsors',
+  'policies',
+  'faqs',
+  'announcements',
+  'conversation_history',
+  'none',
+]);
+
+export const HostTurnResponseSchema = z.object({
+  spokenText: z.string().min(1),
+  language: z.string().default('en-IN'),
+  behavior: HostBehaviorSchema.default('conversational'),
+  grounded: z.boolean().default(true),
+  available: z.boolean().default(true),
+  redirectToOrganizer: z.boolean().default(false),
+  sourcesUsed: z.array(HostSourceSchema).default([]),
+  followUpPrompt: z.string().nullable().optional(),
+  requiresConfirmation: z.boolean().default(false),
 });
 
 export const AnnouncementGenSchema = z.object({
@@ -174,3 +226,7 @@ export type VoiceIncident = z.infer<typeof VoiceIncidentSchema>;
 export type AudienceAssistantResult = z.infer<typeof AudienceAssistantSchema>;
 export type AnnouncementGenResult = z.infer<typeof AnnouncementGenSchema>;
 export type QaClassificationResult = z.infer<typeof QaClassificationSchema>;
+export type HostBehavior = z.infer<typeof HostBehaviorSchema>;
+export type HostPersonality = z.infer<typeof HostPersonalitySchema>;
+export type HostResponseLength = z.infer<typeof HostResponseLengthSchema>;
+export type HostTurnResponse = z.infer<typeof HostTurnResponseSchema>;

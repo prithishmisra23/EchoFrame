@@ -3,10 +3,12 @@ import {
   Agent,
   Announcement,
   EchoFrameTab,
+  EventAutopilotBriefing,
   EventConflict,
   EventHall,
   EventLifecycleStatus,
   EventSpeaker,
+  HostLaunchChecklistItem,
   Incident,
   OperationalProposal,
   Project,
@@ -548,4 +550,282 @@ export function globalSearchEventOs(
   }
 
   return results;
+}
+
+export function buildEventAutopilotBriefing(
+  project: Project | null | undefined,
+  tasks: Task[],
+  incidents: Incident[],
+  conflicts: EventConflict[],
+  proposals: OperationalProposal[]
+): EventAutopilotBriefing {
+  const projectId = project?.id;
+  const agenda = project?.agenda || [];
+
+  const happeningNow = agenda.filter((item) => item.status === 'live');
+  const comingNext = agenda
+    .filter((item) => item.status === 'upcoming' || item.status === 'delayed')
+    .slice(0, 5);
+  const overdueTasks = getOverdueTasks(tasks, projectId);
+  const unresolvedIncidents = getOpenIncidents(incidents, projectId);
+  const unconfirmedSpeakers = (project?.speakers || []).filter(
+    (speaker) => speaker.status !== 'confirmed'
+  );
+  const delayedOrIssueVendors = (project?.vendors || []).filter(
+    (vendor) => vendor.deliveryStatus === 'delayed' || vendor.deliveryStatus === 'issue'
+  );
+  const activeConflicts = projectId
+    ? conflicts.filter((conflict) => conflict.projectId === projectId)
+    : conflicts;
+  const pendingApprovals = getPendingApprovals(tasks, proposals, projectId);
+  const hallsWithIssues = (project?.halls || []).filter(
+    (hall) => hall.status === 'issue' || hall.status === 'maintenance'
+  );
+
+  const recommendedActions: EventAutopilotBriefing['recommendedActions'] = [];
+
+  if (unresolvedIncidents.length > 0) {
+    const criticalCount = unresolvedIncidents.filter(
+      (inc) => inc.severity === 'critical' || inc.severity === 'high'
+    ).length;
+    const leadIncident = unresolvedIncidents[0];
+    recommendedActions.push({
+      id: 'action-unresolved-incidents',
+      priority: criticalCount > 0 ? 'high' : 'medium',
+      title: `Resolve ${unresolvedIncidents.length} open incident${unresolvedIncidents.length === 1 ? '' : 's'}`,
+      detail: `${leadIncident.title} (${leadIncident.location}) is ${leadIncident.status}.`,
+      targetTab: 'operations',
+    });
+  }
+
+  if (activeConflicts.length > 0) {
+    const criticalConflicts = activeConflicts.filter((c) => c.severity === 'critical').length;
+    recommendedActions.push({
+      id: 'action-active-conflicts',
+      priority: criticalConflicts > 0 ? 'high' : 'medium',
+      title: `Clear ${activeConflicts.length} schedule or resource conflict${activeConflicts.length === 1 ? '' : 's'}`,
+      detail: activeConflicts[0].title,
+      targetTab: 'schedule',
+    });
+  }
+
+  if (pendingApprovals.total > 0) {
+    recommendedActions.push({
+      id: 'action-pending-approvals',
+      priority: 'high',
+      title: `Review ${pendingApprovals.total} pending human approval${pendingApprovals.total === 1 ? '' : 's'}`,
+      detail: `${pendingApprovals.proposals.length} operational proposal(s) and ${pendingApprovals.tasks.length} agent task(s) awaiting sign-off.`,
+      targetTab: 'operations',
+    });
+  }
+
+  if (overdueTasks.length > 0) {
+    recommendedActions.push({
+      id: 'action-overdue-tasks',
+      priority: 'high',
+      title: `Follow up on ${overdueTasks.length} overdue task${overdueTasks.length === 1 ? '' : 's'}`,
+      detail: `${overdueTasks[0].title}${overdueTasks[0].assignedPersonName ? ` (${overdueTasks[0].assignedPersonName})` : ''}.`,
+      targetTab: 'operations',
+    });
+  }
+
+  if (delayedOrIssueVendors.length > 0) {
+    recommendedActions.push({
+      id: 'action-vendor-issues',
+      priority: delayedOrIssueVendors.some((v) => v.deliveryStatus === 'issue') ? 'high' : 'medium',
+      title: `Coordinate ${delayedOrIssueVendors.length} vendor issue${delayedOrIssueVendors.length === 1 ? '' : 's'} / delay${delayedOrIssueVendors.length === 1 ? '' : 's'}`,
+      detail: delayedOrIssueVendors
+        .map((v) => `${v.name} (${v.deliveryStatus})`)
+        .slice(0, 2)
+        .join(', '),
+      targetTab: 'team-vendors',
+    });
+  }
+
+  if (unconfirmedSpeakers.length > 0) {
+    recommendedActions.push({
+      id: 'action-unconfirmed-speakers',
+      priority: unconfirmedSpeakers.some((s) => s.status === 'unavailable' || s.status === 'declined')
+        ? 'high'
+        : 'medium',
+      title: `Confirm ${unconfirmedSpeakers.length} speaker${unconfirmedSpeakers.length === 1 ? '' : 's'}`,
+      detail: unconfirmedSpeakers
+        .map((s) => `${s.name} (${s.status})`)
+        .slice(0, 2)
+        .join(', '),
+      targetTab: 'schedule',
+    });
+  }
+
+  if (hallsWithIssues.length > 0) {
+    recommendedActions.push({
+      id: 'action-hall-issues',
+      priority: 'medium',
+      title: `Verify AV readiness in ${hallsWithIssues.map((h) => h.name).join(', ')}`,
+      detail: `${hallsWithIssues.length} hall(s) currently flagged with status ${hallsWithIssues[0].status}.`,
+      targetTab: 'schedule',
+    });
+  }
+
+  return {
+    generatedAt: new Date().toISOString(),
+    happeningNow,
+    comingNext,
+    overdueTasks,
+    unresolvedIncidents,
+    unconfirmedSpeakers,
+    delayedOrIssueVendors,
+    activeConflicts,
+    pendingApprovalsCount: pendingApprovals.total,
+    recommendedActions,
+  };
+}
+
+export function evaluateHostLaunchChecklist(params: {
+  project: Project | null | undefined;
+  micPermission: 'unknown' | 'granted' | 'denied';
+  hasMicrophone: boolean;
+  speakerTested: boolean;
+  sarvamConfigured: boolean;
+}): HostLaunchChecklistItem[] {
+  const { project, micPermission, hasMicrophone, speakerTested, sarvamConfigured } = params;
+
+  const hasTitle = Boolean(project?.title?.trim());
+  const hasDate = Boolean(project?.date?.trim()) && project?.date?.trim().toUpperCase() !== 'TBD';
+  const hasVenue =
+    Boolean(project?.locationOrPlatform?.trim()) &&
+    project?.locationOrPlatform?.trim().toUpperCase() !== 'TBD';
+
+  const agendaItems = project?.agenda || [];
+  const speakers = project?.speakers || [];
+  const unconfirmedSpeakers = speakers.filter((s) => s.status !== 'confirmed');
+
+  const contextBlocks = [
+    Boolean(project?.venueDetails?.venueName || project?.venueDetails?.address),
+    (project?.faqs?.length || 0) > 0,
+    (project?.sponsors?.length || 0) > 0,
+    (project?.policies?.length || 0) > 0,
+    (project?.halls?.length || 0) > 0,
+  ].filter(Boolean).length;
+
+  return [
+    {
+      id: 'event-info',
+      label: 'Event Information',
+      status: !hasTitle ? 'missing' : hasDate && hasVenue ? 'ready' : 'warning',
+      detail: !hasTitle
+        ? 'No active event selected or event title is missing.'
+        : hasDate && hasVenue
+          ? `${project?.title} • ${project?.date} • ${project?.locationOrPlatform}`
+          : `${project?.title} is missing finalized date or venue details.`,
+      actionHint: !hasTitle
+        ? 'Select or create an event in Events.'
+        : !hasDate || !hasVenue
+          ? 'Complete event date and venue details.'
+          : undefined,
+    },
+    {
+      id: 'schedule',
+      label: 'Run-of-Show Schedule',
+      status: agendaItems.length >= 2 ? 'ready' : agendaItems.length === 1 ? 'warning' : 'missing',
+      detail:
+        agendaItems.length === 0
+          ? 'No agenda sessions are configured for this event.'
+          : `${agendaItems.length} session${agendaItems.length === 1 ? '' : 's'} loaded (${
+              agendaItems.filter((a) => a.status === 'live').length
+            } live, ${agendaItems.filter((a) => a.status === 'upcoming').length} upcoming).`,
+      actionHint:
+        agendaItems.length < 2
+          ? 'Add sessions in Schedule & Halls so the host can introduce talks accurately.'
+          : undefined,
+    },
+    {
+      id: 'speakers',
+      label: 'Speaker Roster',
+      status:
+        speakers.length === 0
+          ? 'missing'
+          : unconfirmedSpeakers.length > 0
+            ? 'warning'
+            : 'ready',
+      detail:
+        speakers.length === 0
+          ? 'No speakers added to this event.'
+          : unconfirmedSpeakers.length > 0
+            ? `${speakers.length - unconfirmedSpeakers.length}/${speakers.length} confirmed (${unconfirmedSpeakers.length} pending or delayed).`
+            : `All ${speakers.length} speakers confirmed with bios and stage slots.`,
+      actionHint:
+        speakers.length === 0
+          ? 'Add speakers in Schedule & Halls.'
+          : unconfirmedSpeakers.length > 0
+            ? 'Confirm pending speakers before stage introductions.'
+            : undefined,
+    },
+    {
+      id: 'audio-permissions',
+      label: 'Microphone Permission',
+      status:
+        micPermission === 'granted'
+          ? 'ready'
+          : micPermission === 'unknown'
+            ? 'warning'
+            : 'missing',
+      detail:
+        micPermission === 'granted'
+          ? 'Browser microphone permission granted for live host voice turns.'
+          : micPermission === 'unknown'
+            ? 'Microphone permission has not been requested yet.'
+            : 'Microphone permission was denied in this browser.',
+      actionHint:
+        micPermission === 'denied'
+          ? 'Allow microphone access in browser site settings or use text cue mode.'
+          : micPermission === 'unknown'
+            ? 'Click Enable Mic / Test Audio to grant permission.'
+            : undefined,
+    },
+    {
+      id: 'microphone',
+      label: 'Microphone Hardware',
+      status: hasMicrophone ? 'ready' : 'missing',
+      detail: hasMicrophone
+        ? 'Audio input device detected.'
+        : 'No active microphone input device detected.',
+      actionHint: hasMicrophone
+        ? undefined
+        : 'Connect a microphone or run the Stage Host via typed cues.',
+    },
+    {
+      id: 'audio-output',
+      label: 'PA / Speaker Output Test',
+      status: speakerTested ? 'ready' : 'warning',
+      detail: speakerTested
+        ? 'Audio output chime & playback verified on this device.'
+        : 'Speaker / PA output has not been tested in this session.',
+      actionHint: speakerTested ? undefined : 'Run the Audio Output Test before going live on PA.',
+    },
+    {
+      id: 'sarvam-config',
+      label: 'Sarvam AI Engine',
+      status: sarvamConfigured ? 'ready' : 'warning',
+      detail: sarvamConfigured
+        ? 'Sarvam AI configured for live Bulbul TTS, Saarika STT, and Sarvam 105B.'
+        : 'Sarvam API key not configured; running deterministic host fallback & browser speech preview.',
+      actionHint: sarvamConfigured
+        ? undefined
+        : 'Add SARVAM_API_KEY in Integrations or .env.local for live Indic voice synthesis.',
+    },
+    {
+      id: 'event-context',
+      label: 'Grounded Host Context',
+      status: contextBlocks >= 3 ? 'ready' : contextBlocks >= 1 ? 'warning' : 'missing',
+      detail:
+        contextBlocks === 0
+          ? 'Missing venue details, halls, FAQs, sponsors, and policies.'
+          : `${contextBlocks}/5 public context blocks populated (venue, halls, FAQs, sponsors, policies).`,
+      actionHint:
+        contextBlocks < 3
+          ? 'Enrich venue details, FAQs, sponsors, and policies so host Q&A stays grounded.'
+          : undefined,
+    },
+  ];
 }

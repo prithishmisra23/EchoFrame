@@ -2,8 +2,11 @@
 
 import React, { useMemo, useState } from 'react';
 import { useEchoFrame } from '@/lib/store';
+import { useOptionalAuth } from '@/lib/auth';
 import { EventLifecycleStatus, Project } from '@/lib/types';
 import { detectEventConflicts } from '@/lib/conflict-engine';
+import { EventOnboardingWizard } from '@/components/onboarding/EventOnboardingWizard';
+import { QrShareDialog } from '@/components/projects/QrShareDialog';
 import {
   computeEventHealth,
   deriveEventLifecycleStatus,
@@ -24,10 +27,12 @@ import {
   Calendar,
   CheckCircle2,
   Eye,
+  FileSpreadsheet,
   Headphones,
   MapPin,
   Megaphone,
   Plus,
+  QrCode,
   Sparkles,
   Users,
 } from 'lucide-react';
@@ -36,6 +41,8 @@ interface EventsScreenProps {
   onSelectProject: (project: Project) => void;
   onOpenCreateModal: () => void;
   onOpenVoiceCampaign: (project: Project) => void;
+  onOpenOnboarding?: () => void;
+  onOpenQrShare?: (project: Project) => void;
 }
 
 function getLifecycleVariant(status: EventLifecycleStatus): BadgeVariant {
@@ -55,9 +62,11 @@ export function EventsScreen({
   onSelectProject,
   onOpenCreateModal,
   onOpenVoiceCampaign,
+  onOpenOnboarding,
+  onOpenQrShare,
 }: EventsScreenProps) {
   const {
-    projects,
+    getVisibleProjectsForUser,
     selectedProjectId,
     setSelectedProjectId,
     tasks,
@@ -65,13 +74,21 @@ export function EventsScreen({
     setActiveTab,
   } = useEchoFrame();
 
+  const auth = useOptionalAuth();
+  const visibleProjects = useMemo(
+    () => getVisibleProjectsForUser(auth?.user?.id),
+    [getVisibleProjectsForUser, auth?.user?.id]
+  );
+
   const { toast } = useToast();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [localOnboardingOpen, setLocalOnboardingOpen] = useState(false);
+  const [localQrProject, setLocalQrProject] = useState<Project | null>(null);
 
   const filteredProjects = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return projects.filter((proj) => {
+    return visibleProjects.filter((proj) => {
       const lifecycle = deriveEventLifecycleStatus(proj);
       if (statusFilter !== 'all' && lifecycle !== statusFilter) return false;
       if (!query) return true;
@@ -82,7 +99,23 @@ export function EventsScreen({
         proj.description.toLowerCase().includes(query)
       );
     });
-  }, [projects, searchQuery, statusFilter]);
+  }, [visibleProjects, searchQuery, statusFilter]);
+
+  const triggerOnboarding = () => {
+    if (onOpenOnboarding) {
+      onOpenOnboarding();
+    } else {
+      setLocalOnboardingOpen(true);
+    }
+  };
+
+  const triggerQrShare = (project: Project) => {
+    if (onOpenQrShare) {
+      onOpenQrShare(project);
+    } else {
+      setLocalQrProject(project);
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -101,6 +134,14 @@ export function EventsScreen({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<FileSpreadsheet className="h-3.5 w-3.5" />}
+            onClick={triggerOnboarding}
+          >
+            Guided Onboarding / Import CSV-JSON
+          </Button>
           <Button
             variant="secondary"
             size="sm"
@@ -319,7 +360,15 @@ export function EventsScreen({
                       </Button>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        leftIcon={<QrCode className="h-3.5 w-3.5" />}
+                        onClick={() => triggerQrShare(project)}
+                      >
+                        Public Link &amp; QR
+                      </Button>
                       <Button
                         variant="ghost"
                         size="sm"
@@ -346,6 +395,20 @@ export function EventsScreen({
             );
           })}
         </div>
+      )}
+
+      {localOnboardingOpen && (
+        <EventOnboardingWizard
+          open={localOnboardingOpen}
+          onClose={() => setLocalOnboardingOpen(false)}
+        />
+      )}
+
+      {localQrProject && (
+        <QrShareDialog
+          project={localQrProject}
+          onClose={() => setLocalQrProject(null)}
+        />
       )}
     </div>
   );

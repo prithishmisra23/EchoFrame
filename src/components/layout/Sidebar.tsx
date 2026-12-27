@@ -1,8 +1,10 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import { useEchoFrame } from '@/lib/store';
-import { EchoFrameTab, EventLifecycleStatus } from '@/lib/types';
+import { useOptionalAuth } from '@/lib/auth';
+import { EchoFrameTab, EventLifecycleStatus, Project } from '@/lib/types';
 import {
   deriveEventLifecycleStatus,
   getOpenIncidents,
@@ -17,11 +19,13 @@ import {
   CalendarRange,
   Clock,
   LayoutDashboard,
+  LogOut,
   MessageSquare,
   Mic2,
   PanelLeft,
   PanelLeftClose,
   Plug,
+  QrCode,
   Radio,
   Settings,
   Sparkles,
@@ -33,6 +37,7 @@ export interface SidebarProps {
   onToggleCollapse?: () => void;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
+  onOpenQrShare?: (project: Project) => void;
 }
 
 interface NavItemConfig {
@@ -68,12 +73,15 @@ export function Sidebar({
   onToggleCollapse,
   mobileOpen = false,
   onCloseMobile,
+  onOpenQrShare,
 }: SidebarProps) {
+  const router = useRouter();
+  const auth = useOptionalAuth();
   const {
     activeTab,
     setActiveTab,
     tasks,
-    projects,
+    getVisibleProjectsForUser,
     selectedProjectId,
     setSelectedProjectId,
     incidents,
@@ -84,9 +92,23 @@ export function Sidebar({
     sarvamSettings,
   } = useEchoFrame();
 
-  const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0];
+  const visibleProjects = useMemo(
+    () => getVisibleProjectsForUser(auth?.user?.id),
+    [getVisibleProjectsForUser, auth?.user?.id]
+  );
+
+  const activeProject =
+    visibleProjects.find((p) => p.id === selectedProjectId) || visibleProjects[0];
   const isDemo = isDemoProject(activeProject);
   const lifecycleStatus = deriveEventLifecycleStatus(activeProject);
+
+  const handleLogout = async () => {
+    if (auth?.signOut) {
+      await auth.signOut();
+    }
+    onCloseMobile?.();
+    router.push('/login');
+  };
 
   const openIncidentsCount = getOpenIncidents(incidents, activeProject?.id).length;
   const pendingApprovals = getPendingApprovals(tasks, proposals, activeProject?.id);
@@ -112,7 +134,7 @@ export function Sidebar({
           id: 'events',
           label: 'Events',
           icon: CalendarRange,
-          badge: projects.length,
+          badge: visibleProjects.length,
           badgeVariant: 'neutral',
         },
         {
@@ -274,12 +296,42 @@ export function Sidebar({
               aria-label="Select active event"
               className="h-8 text-xs font-medium"
             >
-              {projects.map((proj) => (
+              {visibleProjects.map((proj) => (
                 <option key={proj.id} value={proj.id}>
                   {proj.title}
                 </option>
               ))}
             </Select>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenQrShare) {
+                  onOpenQrShare(activeProject);
+                } else {
+                  window.open(
+                    `/event/${encodeURIComponent(activeProject.id)}`,
+                    '_blank',
+                    'noopener,noreferrer'
+                  );
+                }
+                onCloseMobile?.();
+              }}
+              className="w-full flex items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-xs font-medium transition-default cursor-pointer hover:bg-[var(--bg-surface-2)]"
+              style={{
+                background: 'var(--bg-surface-0)',
+                color: 'var(--text-primary)',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <QrCode className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                <span>Public QR &amp; Link</span>
+              </span>
+              <span className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
+                Attendee
+              </span>
+            </button>
 
             {isDemo && (
               <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -393,6 +445,59 @@ export function Sidebar({
             )}
           </span>
         </button>
+
+        {!collapsed && auth?.user && (
+          <div
+            className="rounded-[8px] p-2 space-y-1.5"
+            style={{
+              background: 'var(--bg-surface-1)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span
+                className="text-xs font-semibold truncate"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                {auth.user.name}
+              </span>
+              <Badge variant={auth.authMode === 'supabase' ? 'success' : 'info'} size="sm">
+                {auth.authMode === 'local_dev' ? 'Local Dev' : 'Supabase Auth'}
+              </Badge>
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="capitalize truncate" style={{ color: 'var(--text-tertiary)' }}>
+                {auth.user.role.replace('_', ' ')}
+              </span>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1 font-medium cursor-pointer hover:underline"
+                style={{ color: 'var(--status-danger)' }}
+              >
+                <LogOut className="h-3 w-3" aria-hidden="true" />
+                <span>Logout</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {collapsed && auth?.user && (
+          <button
+            type="button"
+            onClick={handleLogout}
+            title="Logout"
+            aria-label="Logout"
+            className="w-full flex items-center justify-center rounded-[8px] px-2 py-2 transition-default cursor-pointer hover:bg-[var(--bg-surface-2)]"
+            style={{
+              background: 'var(--bg-surface-1)',
+              color: 'var(--status-danger)',
+              border: '1px solid var(--border-default)',
+            }}
+          >
+            <LogOut className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
 
         {!collapsed && (
           <div className="flex items-center justify-between px-1.5 text-[11px]">

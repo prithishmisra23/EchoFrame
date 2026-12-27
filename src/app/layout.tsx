@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 import { EchoFrameProvider } from '@/lib/store';
 import { ThemeProvider } from '@/lib/theme';
+import { AuthProvider } from '@/lib/auth';
 import { ToastProvider } from '@/components/ui/Toast';
 
 export const metadata: Metadata = {
@@ -28,7 +29,9 @@ export default function RootLayout({
       >
         <ThemeProvider>
           <ToastProvider>
-            <EchoFrameProvider>{children}</EchoFrameProvider>
+            <AuthProvider>
+              <EchoFrameProvider>{children}</EchoFrameProvider>
+            </AuthProvider>
           </ToastProvider>
         </ThemeProvider>
       </body>

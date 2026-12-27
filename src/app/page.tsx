@@ -1,7 +1,13 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEchoFrame } from '@/lib/store';
+import { useAuth } from '@/lib/auth';
+import type { Project } from '@/lib/types';
+import { Button, Card, CardContent, CardHeader, LoadingState } from '@/components/ui';
+import { ArrowRight, KeyRound, Radio } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { OverviewScreen } from '@/components/dashboard/OverviewScreen';
@@ -19,24 +25,39 @@ import { AgentStudio } from '@/components/agents/AgentStudio';
 import { EventOperator } from '@/components/operator/EventOperator';
 import { ProjectDetailModal } from '@/components/projects/ProjectDetailModal';
 import { CreateProjectModal } from '@/components/projects/CreateProjectModal';
+import { EventOnboardingWizard } from '@/components/onboarding/EventOnboardingWizard';
+import { QrShareDialog } from '@/components/projects/QrShareDialog';
 import { VoiceCampaignModal } from '@/components/projects/VoiceCampaignModal';
 import { VoicePreviewModal } from '@/components/agents/VoicePreviewModal';
 import { ApprovalModal } from '@/components/operations/ApprovalModal';
 import { ExecutionDetailModal } from '@/components/operations/ExecutionDetailModal';
 
 export default function Home() {
+  const router = useRouter();
+  const { user, isLoading, isAuthenticated } = useAuth();
   const {
     activeTab,
     agents,
-    projects,
+    getVisibleProjectsForUser,
     activeApprovalTask,
     setActiveApprovalTask,
     activeExecutionResult,
     setActiveExecutionResult,
   } = useEchoFrame();
 
+  const visibleProjects = useMemo(
+    () => getVisibleProjectsForUser(user?.id),
+    [getVisibleProjectsForUser, user?.id]
+  );
+
   const [sidebarManualOverride, setSidebarManualOverride] = useState<boolean | null>(null);
   const [isTabletViewport, setIsTabletViewport] = useState(false);
+
+  useEffect(() => {
+    if (!isLoading && !isAuthenticated) {
+      router.replace('/login');
+    }
+  }, [isLoading, isAuthenticated, router]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -54,13 +75,74 @@ export default function Home() {
   const [activeProjectDetailId, setActiveProjectDetailId] = useState<string | null>(null);
   const [activeBriefingProjectId, setActiveBriefingProjectId] = useState<string | null>(null);
   const [showCreateProjectModal, setShowCreateProjectModal] = useState(false);
+  const [showOnboardingWizard, setShowOnboardingWizard] = useState(false);
+  const [qrShareProject, setQrShareProject] = useState<Project | null>(null);
   const [previewAgentId, setPreviewAgentId] = useState<string | null>(null);
 
+  if (isLoading) {
+    return (
+      <div
+        className="min-h-screen flex items-center justify-center p-6"
+        style={{ background: 'var(--bg-app)', color: 'var(--text-primary)' }}
+      >
+        <div className="w-full max-w-md">
+          <LoadingState label="Verifying EchoFrame workspace session..." rows={3} />
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <div
+        className="min-h-screen flex items-center justify-center p-6"
+        style={{ background: 'var(--bg-app)', color: 'var(--text-primary)' }}
+      >
+        <Card padding="lg" className="w-full max-w-md">
+          <CardHeader
+            title="Organizer Sign In Required"
+            subtitle="Redirecting to EchoFrame authentication..."
+            icon={<KeyRound className="h-4 w-4" />}
+          />
+          <CardContent className="space-y-4">
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+              Sign in with your organizer account or enter the Demo Workspace to access private
+              event operations, incidents, and AI Stage Host controls.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link href="/login">
+                <Button
+                  variant="primary"
+                  size="md"
+                  rightIcon={<ArrowRight className="h-4 w-4" />}
+                >
+                  Go to Sign In
+                </Button>
+              </Link>
+              <Link href="/signup">
+                <Button variant="secondary" size="md">
+                  Create Account
+                </Button>
+              </Link>
+            </div>
+            <div
+              className="pt-2 text-[11px] flex items-center gap-1.5"
+              style={{ color: 'var(--text-tertiary)', borderTop: '1px solid var(--border-subtle)' }}
+            >
+              <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Public attendee portals remain accessible without sign-in at /event/[id].</span>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
   const activeProjectDetail = activeProjectDetailId
-    ? projects.find((p) => p.id === activeProjectDetailId) || null
+    ? visibleProjects.find((p) => p.id === activeProjectDetailId) || null
     : null;
   const activeBriefingProject = activeBriefingProjectId
-    ? projects.find((p) => p.id === activeBriefingProjectId) || null
+    ? visibleProjects.find((p) => p.id === activeBriefingProjectId) || null
     : null;
   const previewingAgent = previewAgentId ? agents.find((a) => a.id === previewAgentId) || null : null;
 
@@ -68,13 +150,15 @@ export default function Home() {
     switch (activeTab) {
       case 'overview':
       case 'dashboard':
-        return <OverviewScreen />;
+        return <OverviewScreen onOpenQrShare={(project) => setQrShareProject(project)} />;
       case 'events':
       case 'projects':
         return (
           <EventsScreen
             onSelectProject={(project) => setActiveProjectDetailId(project.id)}
             onOpenCreateModal={() => setShowCreateProjectModal(true)}
+            onOpenOnboarding={() => setShowOnboardingWizard(true)}
+            onOpenQrShare={(project) => setQrShareProject(project)}
             onOpenVoiceCampaign={(project) => setActiveBriefingProjectId(project.id)}
           />
         );
@@ -114,6 +198,7 @@ export default function Home() {
       <Header
         onOpenMobileNav={() => setMobileNavOpen(true)}
         onOpenCreateProject={() => setShowCreateProjectModal(true)}
+        onOpenQrShare={(project) => setQrShareProject(project)}
       />
 
       <div className="flex-1 flex min-w-0">
@@ -124,6 +209,7 @@ export default function Home() {
           }
           mobileOpen={mobileNavOpen}
           onCloseMobile={() => setMobileNavOpen(false)}
+          onOpenQrShare={(project) => setQrShareProject(project)}
         />
 
         <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6">
@@ -150,6 +236,21 @@ export default function Home() {
 
       {showCreateProjectModal && (
         <CreateProjectModal onClose={() => setShowCreateProjectModal(false)} />
+      )}
+
+      {showOnboardingWizard && (
+        <EventOnboardingWizard
+          open={showOnboardingWizard}
+          onClose={() => setShowOnboardingWizard(false)}
+          onCompleted={(created) => setQrShareProject(created)}
+        />
+      )}
+
+      {qrShareProject && (
+        <QrShareDialog
+          project={qrShareProject}
+          onClose={() => setQrShareProject(null)}
+        />
       )}
 
       {previewingAgent && (

@@ -6,6 +6,7 @@ import React, {
   useState,
   useEffect,
   useMemo,
+  useRef,
   ReactNode,
   useCallback,
 } from 'react';
@@ -46,6 +47,8 @@ import {
 } from './initial-data';
 import { SupabaseSettings, DEFAULT_SUPABASE_SETTINGS, getSupabaseClient } from './supabase-client';
 import { detectEventConflicts, parseTimeToMinutes, formatMinutesToTime } from './conflict-engine';
+import { isDemoProject } from './selectors';
+import { useOptionalAuth } from './auth';
 import confetti from 'canvas-confetti';
 
 export type { EchoFrameTab };
@@ -118,6 +121,7 @@ interface EchoFrameContextType {
   createAgent: (agentData: Partial<Agent>) => Agent;
   createProject: (projectData: Partial<Project>) => Project;
   updateProject: (project: Project) => void;
+  getVisibleProjectsForUser: (userId?: string | null) => Project[];
   createTask: (taskData: Partial<Task>) => Task;
   updateTask: (task: Task) => void;
   updateTaskStatus: (taskId: string, status: TaskStatus) => void;
@@ -223,6 +227,9 @@ function sanitizeStoredAgents(rawAgents: any[]): Agent[] {
 }
 
 export function EchoFrameProvider({ children }: { children: ReactNode }) {
+  const auth = useOptionalAuth();
+  const currentUserId = auth?.user?.id ?? null;
+
   const [agents, setAgents] = useState<Agent[]>(INITIAL_AGENTS);
   const [projects, setProjects] = useState<Project[]>(INITIAL_PROJECTS);
   const [tasks, setTasks] = useState<Task[]>(INITIAL_TASKS);
@@ -243,6 +250,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
   const [activeAttendeeId, setActiveAttendeeId] = useState<string | null>('att-1');
   const [isExecutingWorkflow, setIsExecutingWorkflow] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
+  const lastSerializedRef = useRef<Record<string, string>>({});
 
   // Event Operator conversation state
   const [eventBrief, setEventBrief] = useState<Partial<EventBrief> | null>(null);
@@ -307,34 +315,54 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
 
       if (storedProjects) {
         const parsedProjects: Project[] = JSON.parse(storedProjects);
-        const bharatIndex = parsedProjects.findIndex((p) => p.id === 'proj-bharat-2026');
-        const defaultBharat = INITIAL_PROJECTS.find((p) => p.id === 'proj-bharat-2026')!;
-        if (bharatIndex === -1) {
-          parsedProjects.unshift(defaultBharat);
-        } else {
-          const existing = parsedProjects[bharatIndex];
-          if (!existing.attendees || existing.attendees.length === 0) {
-            existing.attendees = defaultBharat.attendees;
+        for (const seed of INITIAL_PROJECTS) {
+          const idx = parsedProjects.findIndex((p) => p.id === seed.id);
+          if (idx === -1) {
+            if (seed.id === 'proj-bharat-2026') {
+              parsedProjects.unshift(seed);
+            }
+            continue;
           }
-          if (!existing.venueDetails) {
-            existing.venueDetails = defaultBharat.venueDetails;
-          } else {
-            existing.venueDetails = {
-              ...defaultBharat.venueDetails,
-              ...existing.venueDetails,
-            };
+          const existing = parsedProjects[idx];
+          if (!existing.ownerId && seed.ownerId) {
+            existing.ownerId = seed.ownerId;
           }
-          if (!existing.faqs || existing.faqs.length === 0) {
-            existing.faqs = defaultBharat.faqs;
+          if (existing.isDemo === undefined && seed.isDemo !== undefined) {
+            existing.isDemo = seed.isDemo;
           }
-          if (!existing.halls || existing.halls.length === 0) {
-            existing.halls = defaultBharat.halls;
+          if (!existing.publicSlug && seed.publicSlug) {
+            existing.publicSlug = seed.publicSlug;
           }
-          if (!existing.volunteers || existing.volunteers.length === 0) {
-            existing.volunteers = defaultBharat.volunteers;
+          if ((!existing.sponsors || existing.sponsors.length === 0) && seed.sponsors) {
+            existing.sponsors = seed.sponsors;
           }
-          if (!existing.vendors || existing.vendors.length === 0) {
-            existing.vendors = defaultBharat.vendors;
+          if ((!existing.policies || existing.policies.length === 0) && seed.policies) {
+            existing.policies = seed.policies;
+          }
+          if (seed.id === 'proj-bharat-2026') {
+            if (!existing.attendees || existing.attendees.length === 0) {
+              existing.attendees = seed.attendees;
+            }
+            if (!existing.venueDetails) {
+              existing.venueDetails = seed.venueDetails;
+            } else {
+              existing.venueDetails = {
+                ...seed.venueDetails,
+                ...existing.venueDetails,
+              };
+            }
+            if (!existing.faqs || existing.faqs.length === 0) {
+              existing.faqs = seed.faqs;
+            }
+            if (!existing.halls || existing.halls.length === 0) {
+              existing.halls = seed.halls;
+            }
+            if (!existing.volunteers || existing.volunteers.length === 0) {
+              existing.volunteers = seed.volunteers;
+            }
+            if (!existing.vendors || existing.vendors.length === 0) {
+              existing.vendors = seed.vendors;
+            }
           }
         }
         setProjects(parsedProjects);
@@ -375,16 +403,25 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!isHydrated) return;
     try {
-      localStorage.setItem('echoframe_agents', JSON.stringify(agents));
-      localStorage.setItem('echoframe_projects', JSON.stringify(projects));
-      localStorage.setItem('echoframe_tasks', JSON.stringify(tasks));
-      localStorage.setItem('echoframe_logs', JSON.stringify(activityLogs));
-      localStorage.setItem('echoframe_incidents', JSON.stringify(incidents));
-      localStorage.setItem('echoframe_announcements', JSON.stringify(announcements));
-      localStorage.setItem('echoframe_qa', JSON.stringify(qaQuestions));
-      localStorage.setItem('echoframe_proposals', JSON.stringify(proposals));
-      localStorage.setItem('echoframe_sarvam', JSON.stringify(sarvamSettings));
-      localStorage.setItem('echoframe_supabase', JSON.stringify(supabaseSettings));
+      const entries: Array<[string, unknown]> = [
+        ['echoframe_agents', agents],
+        ['echoframe_projects', projects],
+        ['echoframe_tasks', tasks],
+        ['echoframe_logs', activityLogs],
+        ['echoframe_incidents', incidents],
+        ['echoframe_announcements', announcements],
+        ['echoframe_qa', qaQuestions],
+        ['echoframe_proposals', proposals],
+        ['echoframe_sarvam', sarvamSettings],
+        ['echoframe_supabase', supabaseSettings],
+      ];
+      for (const [key, value] of entries) {
+        const serialized = JSON.stringify(value);
+        if (lastSerializedRef.current[key] !== serialized) {
+          localStorage.setItem(key, serialized);
+          lastSerializedRef.current[key] = serialized;
+        }
+      }
     } catch (e) {
       console.warn('LocalStorage save error:', e);
     }
@@ -401,6 +438,71 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
     supabaseSettings,
     isHydrated,
   ]);
+
+  // Synchronize EchoFrame state across browser tabs (e.g. organizer dashboard <-> /event/[id])
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const handleStorageSync = (event: StorageEvent) => {
+      if (event.key === null) {
+        lastSerializedRef.current = {};
+        setAgents(INITIAL_AGENTS);
+        setProjects(INITIAL_PROJECTS);
+        setTasks(INITIAL_TASKS);
+        setActivityLogs(INITIAL_ACTIVITY_LOGS);
+        setIncidents(INITIAL_INCIDENTS);
+        setAnnouncements(INITIAL_ANNOUNCEMENTS);
+        setQaQuestions(INITIAL_QA_QUESTIONS);
+        setProposals(INITIAL_PROPOSALS);
+        return;
+      }
+
+      if (!event.newValue) return;
+
+      try {
+        const parsed = JSON.parse(event.newValue);
+        lastSerializedRef.current[event.key] = event.newValue;
+
+        switch (event.key) {
+          case 'echoframe_projects':
+            if (Array.isArray(parsed)) setProjects(parsed);
+            break;
+          case 'echoframe_tasks':
+            if (Array.isArray(parsed)) setTasks(parsed);
+            break;
+          case 'echoframe_incidents':
+            if (Array.isArray(parsed)) setIncidents(parsed);
+            break;
+          case 'echoframe_announcements':
+            if (Array.isArray(parsed)) setAnnouncements(parsed);
+            break;
+          case 'echoframe_qa':
+          case 'echoframe_qa_questions':
+            if (Array.isArray(parsed)) {
+              lastSerializedRef.current['echoframe_qa'] = event.newValue;
+              setQaQuestions(parsed);
+            }
+            break;
+          case 'echoframe_proposals':
+            if (Array.isArray(parsed)) setProposals(parsed);
+            break;
+          case 'echoframe_logs':
+            if (Array.isArray(parsed)) setActivityLogs(parsed);
+            break;
+          case 'echoframe_agents':
+            if (Array.isArray(parsed)) setAgents(sanitizeStoredAgents(parsed));
+            break;
+          default:
+            break;
+        }
+      } catch {
+        // Ignore malformed storage values from external scripts
+      }
+    };
+
+    window.addEventListener('storage', handleStorageSync);
+    return () => window.removeEventListener('storage', handleStorageSync);
+  }, []);
 
   const addActivityLog = useCallback(
     (item: Omit<ActivityLogItem, 'id' | 'timestamp'>) => {
@@ -487,31 +589,46 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
   const createProject = useCallback(
     (projectData: Partial<Project>): Project => {
       const newId = `proj-${Date.now().toString(36)}`;
+      const resolvedOwnerId = projectData.ownerId ?? currentUserId ?? 'demo-workspace';
       const newProject: Project = {
         id: newId,
+        ownerId: resolvedOwnerId,
         type: projectData.type || 'event',
         title: projectData.title || 'New Untitled Project',
         description: projectData.description || '',
         date: projectData.date || 'TBD',
         locationOrPlatform: projectData.locationOrPlatform || 'Main Stage / Studio',
-        status: 'planning',
+        status: projectData.status || 'planning',
+        lifecycleStatus: projectData.lifecycleStatus,
+        isDemo: projectData.isDemo ?? resolvedOwnerId === 'demo-workspace',
+        publicSlug: projectData.publicSlug,
         assignedAgentIds: projectData.assignedAgentIds || [],
         metrics: {
-          progressPercent: 10,
-          tasksTotal: 1,
-          tasksCompleted: 0,
-          speakersOrGuestsCount: projectData.speakers?.length || projectData.guests?.length || 0,
-          registeredAttendeesCount: projectData.type === 'event' ? 50 : undefined,
-          callsMadeCount: 0,
+          progressPercent: projectData.metrics?.progressPercent ?? 10,
+          tasksTotal: projectData.metrics?.tasksTotal ?? 1,
+          tasksCompleted: projectData.metrics?.tasksCompleted ?? 0,
+          speakersOrGuestsCount:
+            projectData.metrics?.speakersOrGuestsCount ??
+            (projectData.speakers?.length || projectData.guests?.length || 0),
+          registeredAttendeesCount:
+            projectData.type === 'event'
+              ? projectData.metrics?.registeredAttendeesCount ??
+                projectData.attendees?.length ??
+                50
+              : undefined,
+          callsMadeCount: projectData.metrics?.callsMadeCount ?? 0,
         },
         halls: projectData.halls || [],
         speakers: projectData.speakers || [],
+        attendees: projectData.attendees || [],
         volunteers: projectData.volunteers || [],
         vendors: projectData.vendors || [],
         guests: projectData.guests || [],
         agenda: projectData.agenda || [],
         venueDetails: projectData.venueDetails,
         faqs: projectData.faqs || [],
+        sponsors: projectData.sponsors || [],
+        policies: projectData.policies || [],
         tags: projectData.tags || ['General'],
       };
 
@@ -528,12 +645,28 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
       });
       return newProject;
     },
-    [addActivityLog]
+    [addActivityLog, currentUserId]
   );
 
   const updateProject = useCallback((updated: Project) => {
     setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
   }, []);
+
+  const getVisibleProjectsForUser = useCallback(
+    (userId?: string | null): Project[] => {
+      const effectiveUserId = userId === undefined ? currentUserId : userId;
+      return projects.filter((project) => {
+        if (isDemoProject(project) || project.ownerId === 'demo-workspace') {
+          return true;
+        }
+        if (effectiveUserId && project.ownerId === effectiveUserId) {
+          return true;
+        }
+        return false;
+      });
+    },
+    [projects, currentUserId]
+  );
 
   const addAttendee = useCallback(
     (projectId: string, attendeeData: Omit<EventAttendee, 'id' | 'badgeCode'>): EventAttendee => {
@@ -954,8 +1087,11 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
           .map((a) => a.id);
       }
 
+      const resolvedOwnerId = currentUserId ?? 'demo-workspace';
       const newProject: Project = {
         id: projectId,
+        ownerId: resolvedOwnerId,
+        isDemo: resolvedOwnerId === 'demo-workspace',
         type: domain,
         title: projectTitle,
         description:
@@ -980,6 +1116,8 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         volunteers: [],
         vendors: [],
         agenda: [],
+        sponsors: [],
+        policies: [],
         tags: [domain.toUpperCase(), 'AI Operator', 'EchoFrame Live'],
       };
 
@@ -1090,7 +1228,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
       setActiveTab('operations');
       return newProject;
     },
-    [agents, createTask, addActivityLog, setActiveTab]
+    [agents, createTask, addActivityLog, setActiveTab, currentUserId]
   );
 
   // --- Incidents ---
@@ -1869,6 +2007,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         createAgent,
         createProject,
         updateProject,
+        getVisibleProjectsForUser,
         createTask,
         updateTask,
         updateTaskStatus,
