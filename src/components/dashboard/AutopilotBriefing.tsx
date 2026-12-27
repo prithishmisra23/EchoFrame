@@ -50,6 +50,10 @@ const TAB_LABELS: Record<EchoFrameTab, string> = {
   projects: 'Events',
   command: 'Voice Inbox',
   agents: 'Settings',
+  'personal-studio': 'Personal Event Studio',
+  clients: 'Clients',
+  decorations: 'Decorations',
+  budget: 'Budgets',
 };
 
 function getPriorityVariant(priority: 'high' | 'medium' | 'low'): BadgeVariant {

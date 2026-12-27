@@ -212,11 +212,31 @@ export function resolveSarvamTtsSpeaker(speaker: string | undefined, languageCod
   return DEFAULT_SPEAKER_BY_LANG[languageCode] || 'shubh_en_narration';
 }
 
+export function isSarvamMocked(): boolean {
+  return process.env.ECHOFRAME_MOCK_SARVAM === 'true';
+}
+
 export function getSarvamApiKey(overrideApiKey?: string): string {
+  if (isSarvamMocked()) {
+    return '';
+  }
+  // In production, never honor client-supplied override keys; use server env only.
+  if (process.env.NODE_ENV === 'production') {
+    return (process.env.SARVAM_API_KEY || '').trim();
+  }
   return (overrideApiKey || process.env.SARVAM_API_KEY || '').trim();
 }
 
 export async function synthesizeSarvamSpeech(options: SarvamTtsOptions): Promise<SarvamTtsResult> {
+  if (process.env.ECHOFRAME_MOCK_SARVAM === 'true') {
+    return {
+      success: false,
+      provider: 'simulation',
+      isConfigured: false,
+      error: 'Sarvam calls disabled by ECHOFRAME_MOCK_SARVAM.',
+    };
+  }
+
   const apiKey = getSarvamApiKey(options.overrideApiKey);
   const isConfigured = apiKey.length > 0;
 
@@ -298,12 +318,24 @@ export async function synthesizeSarvamSpeech(options: SarvamTtsOptions): Promise
 }
 
 export async function transcribeSarvamSpeech(options: SarvamSttOptions): Promise<SarvamSttResult> {
-  const apiKey = getSarvamApiKey(options.overrideApiKey);
-  const isConfigured = apiKey.length > 0;
   const requestedLang =
     options.language_code === 'unknown'
       ? 'unknown'
       : resolveSarvamLanguageCode(options.language_code);
+
+  if (process.env.ECHOFRAME_MOCK_SARVAM === 'true') {
+    return {
+      success: false,
+      transcript: '',
+      language_code: requestedLang === 'unknown' ? 'en-IN' : requestedLang,
+      provider: 'simulation',
+      isConfigured: false,
+      error: 'Sarvam calls disabled by ECHOFRAME_MOCK_SARVAM.',
+    };
+  }
+
+  const apiKey = getSarvamApiKey(options.overrideApiKey);
+  const isConfigured = apiKey.length > 0;
 
   if (!isConfigured) {
     return {
@@ -373,6 +405,15 @@ export async function transcribeSarvamSpeech(options: SarvamSttOptions): Promise
 }
 
 export async function callSarvamChatCompletion(options: SarvamChatOptions): Promise<SarvamChatResult> {
+  if (process.env.ECHOFRAME_MOCK_SARVAM === 'true') {
+    return {
+      success: false,
+      provider: 'fallback',
+      isConfigured: false,
+      error: 'Sarvam calls disabled by ECHOFRAME_MOCK_SARVAM.',
+    };
+  }
+
   const apiKey = getSarvamApiKey(options.overrideApiKey);
   if (!apiKey) {
     return {

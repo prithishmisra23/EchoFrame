@@ -17,7 +17,9 @@ import {
 import { Badge, BadgeVariant, Button, ConfirmDialog } from '@/components/ui';
 import {
   AlertTriangle,
+  Building2,
   CheckCircle2,
+  Home,
   LogOut,
   Menu,
   Monitor,
@@ -28,6 +30,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Sparkles,
   Sun,
   UserCheck,
   X,
@@ -44,10 +47,10 @@ const TAB_TITLES: Record<EchoFrameTab, { group: string; title: string }> = {
   events: { group: 'Workspace', title: 'Events' },
   operations: { group: 'Workspace', title: 'Operations' },
   schedule: { group: 'Workspace', title: 'Schedule & Halls' },
-  attendees: { group: 'Workspace', title: 'Attendees' },
+  attendees: { group: 'Workspace', title: 'Guest Portal & Attendees' },
   'team-vendors': { group: 'Workspace', title: 'Team & Vendors' },
-  'stage-host': { group: 'Event Experience', title: 'Stage & Announcements' },
-  'voice-inbox': { group: 'Event Experience', title: 'Voice Inbox' },
+  'stage-host': { group: 'Event Experience', title: 'Stage & AI Host' },
+  'voice-inbox': { group: 'Event Experience', title: 'Voice Command & Inbox' },
   'audience-qa': { group: 'Event Experience', title: 'Audience Q&A' },
   integrations: { group: 'Configuration', title: 'Integrations' },
   settings: { group: 'Configuration', title: 'Settings' },
@@ -56,6 +59,10 @@ const TAB_TITLES: Record<EchoFrameTab, { group: string; title: string }> = {
   projects: { group: 'Workspace', title: 'Events' },
   command: { group: 'Event Experience', title: 'Voice Inbox' },
   agents: { group: 'Configuration', title: 'Settings' },
+  'personal-studio': { group: 'My Event', title: 'Personal Event Studio' },
+  clients: { group: 'Agency Workspace', title: 'Clients' },
+  decorations: { group: 'Agency Workspace', title: 'Decorations' },
+  budget: { group: 'Agency Workspace', title: 'Budgets' },
 };
 
 function getLifecycleVariant(status: EventLifecycleStatus): BadgeVariant {
@@ -106,6 +113,8 @@ export function Header({ onOpenMobileNav, onOpenCreateProject, onOpenQrShare }: 
     visibleProjects.find((p) => p.id === selectedProjectId) || visibleProjects[0];
   const lifecycleStatus = deriveEventLifecycleStatus(activeProject);
   const isDemo = isDemoProject(activeProject);
+  const accountType = auth?.user?.accountType ?? 'personal';
+  const workspaces = auth?.user?.workspaces || [];
   const pendingApprovals = getPendingApprovals(tasks, proposals, activeProject?.id);
   const openIncidents = getOpenIncidents(incidents, activeProject?.id);
 
@@ -345,60 +354,112 @@ export function Header({ onOpenMobileNav, onOpenCreateProject, onOpenQrShare }: 
 
           {/* Right: Approvals Indicator, Theme Selector, Actions */}
           <div className="flex items-center gap-2 flex-shrink-0">
-            {/* Pending Approvals Indicator */}
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('operations');
-                if (pendingApprovals.tasks.length > 0) {
-                  setActiveApprovalTask(pendingApprovals.tasks[0]);
+            {/* Account Type Badge + Workspace Switcher */}
+            {auth?.user && (
+              <div className="hidden md:flex items-center gap-1.5">
+                <Badge
+                  variant={accountType === 'business' ? 'accent' : 'info'}
+                  size="sm"
+                >
+                  {accountType === 'business' ? (
+                    <Building2 className="h-3 w-3" aria-hidden="true" />
+                  ) : (
+                    <Home className="h-3 w-3" aria-hidden="true" />
+                  )}
+                  <span>{accountType === 'business' ? 'Business' : 'Personal'}</span>
+                </Badge>
+                {workspaces.length > 1 && (
+                  <select
+                    value={auth.user.workspaceId}
+                    onChange={(e) => auth.switchWorkspace(e.target.value)}
+                    aria-label="Switch workspace"
+                    className="h-8 rounded-[8px] px-2 text-xs font-medium max-w-[165px] truncate cursor-pointer focus:outline-none"
+                    style={{
+                      background: 'var(--bg-surface-0)',
+                      color: 'var(--text-primary)',
+                      border: '1px solid var(--border-default)',
+                    }}
+                  >
+                    {workspaces.map((ws) => (
+                      <option key={ws.id} value={ws.id}>
+                        {ws.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+
+            {/* Pending Approvals Indicator (Business) / Personal Quick Launch (Personal) */}
+            {accountType === 'personal' ? (
+              <button
+                type="button"
+                onClick={() => setActiveTab('personal-studio')}
+                className="hidden lg:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[8px] text-xs font-medium transition-default cursor-pointer"
+                style={{
+                  background: 'var(--accent-subtle)',
+                  color: 'var(--accent)',
+                  border: '1px solid var(--accent-border)',
+                }}
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Personal Studio</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('operations');
+                  if (pendingApprovals.tasks.length > 0) {
+                    setActiveApprovalTask(pendingApprovals.tasks[0]);
+                  }
+                }}
+                className="hidden lg:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[8px] text-xs font-medium transition-default cursor-pointer"
+                style={
+                  pendingApprovals.total > 0
+                    ? {
+                        background: 'var(--status-warning-bg)',
+                        color: 'var(--status-warning)',
+                        border: '1px solid var(--status-warning-border)',
+                      }
+                    : openIncidents.length > 0
+                    ? {
+                        background: 'var(--status-danger-bg)',
+                        color: 'var(--status-danger)',
+                        border: '1px solid var(--status-danger-border)',
+                      }
+                    : {
+                        background: 'var(--status-success-bg)',
+                        color: 'var(--status-success)',
+                        border: '1px solid var(--status-success-border)',
+                      }
                 }
-              }}
-              className="hidden lg:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[8px] text-xs font-medium transition-default cursor-pointer"
-              style={
-                pendingApprovals.total > 0
-                  ? {
-                      background: 'var(--status-warning-bg)',
-                      color: 'var(--status-warning)',
-                      border: '1px solid var(--status-warning-border)',
-                    }
-                  : openIncidents.length > 0
-                  ? {
-                      background: 'var(--status-danger-bg)',
-                      color: 'var(--status-danger)',
-                      border: '1px solid var(--status-danger-border)',
-                    }
-                  : {
-                      background: 'var(--status-success-bg)',
-                      color: 'var(--status-success)',
-                      border: '1px solid var(--status-success-border)',
-                    }
-              }
-              title={
-                pendingApprovals.total > 0
-                  ? 'Review pending approvals'
-                  : openIncidents.length > 0
-                  ? 'View open incidents'
-                  : 'All approvals clear'
-              }
-            >
-              {pendingApprovals.total > 0 ? (
-                <>
-                  <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{pendingApprovals.total} Pending</span>
-                </>
-              ) : openIncidents.length > 0 ? (
-                <>
-                  <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{openIncidents.length} Open Incident{openIncidents.length > 1 ? 's' : ''}</span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>All Clear</span>
-                </>
-              )}
-            </button>
+                title={
+                  pendingApprovals.total > 0
+                    ? 'Review pending approvals'
+                    : openIncidents.length > 0
+                    ? 'View open incidents'
+                    : 'All approvals clear'
+                }
+              >
+                {pendingApprovals.total > 0 ? (
+                  <>
+                    <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{pendingApprovals.total} Pending</span>
+                  </>
+                ) : openIncidents.length > 0 ? (
+                  <>
+                    <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{openIncidents.length} Open Incident{openIncidents.length > 1 ? 's' : ''}</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>All Clear</span>
+                  </>
+                )}
+              </button>
+            )}
 
             {/* Theme Selector: Light | Dark | System */}
             <div

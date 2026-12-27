@@ -8,6 +8,7 @@ import {
   Announcement,
   QaQuestion,
   OperationalProposal,
+  ClientProfile,
 } from '@/lib/types';
 
 export interface DbStatus {
@@ -60,36 +61,107 @@ export async function persistProjectToDb(project: Project): Promise<{ savedToClo
     return { savedToCloud: false };
   }
 
+  const basePayload = {
+    id: project.id,
+    type: project.type,
+    title: project.title,
+    description: project.description,
+    date: project.date,
+    location_or_platform: project.locationOrPlatform,
+    status: project.status,
+    assigned_agent_ids: project.assignedAgentIds,
+    metrics: project.metrics,
+    halls: project.halls || [],
+    speakers: project.speakers || [],
+    volunteers: project.volunteers || [],
+    vendors: project.vendors || [],
+    guests: project.guests || [],
+    agenda: project.agenda || [],
+    venue_details: project.venueDetails || {},
+    faqs: project.faqs || [],
+    tags: project.tags,
+    updated_at: new Date().toISOString(),
+  };
+
+  const extendedPayload = {
+    ...basePayload,
+    owner_id: project.ownerId || null,
+    workspace_id: project.workspaceId || null,
+    account_scope: project.accountScope || 'personal',
+    event_category: project.eventCategory || null,
+    client_id: project.clientId || null,
+    sponsors: project.sponsors || [],
+    policies: project.policies || [],
+    public_enabled: project.publicConfig?.publicEnabled ?? true,
+    public_slug: project.publicSlug || null,
+    personal_plan: project.personalPlan || null,
+    decoration_items: project.decorationItems || [],
+    budget_items: project.budgetItems || [],
+    public_config: project.publicConfig || {},
+  };
+
   try {
-    const { error } = await client.from('projects').upsert({
-      id: project.id,
-      type: project.type,
-      title: project.title,
-      description: project.description,
-      date: project.date,
-      location_or_platform: project.locationOrPlatform,
-      status: project.status,
-      assigned_agent_ids: project.assignedAgentIds,
-      metrics: project.metrics,
-      halls: project.halls || [],
-      speakers: project.speakers || [],
-      volunteers: project.volunteers || [],
-      vendors: project.vendors || [],
-      guests: project.guests || [],
-      agenda: project.agenda || [],
-      venue_details: project.venueDetails || {},
-      faqs: project.faqs || [],
-      tags: project.tags,
-      updated_at: new Date().toISOString(),
-    });
+    const { error } = await client.from('projects').upsert(extendedPayload);
 
     if (error) {
-      console.warn('Supabase project upsert error:', error.message);
-      return { savedToCloud: false };
+      // Fall back to base columns if migration 004 hasn't been applied yet
+      const fallback = await client.from('projects').upsert(basePayload);
+      if (fallback.error) {
+        console.warn('Supabase project upsert error:', fallback.error.message);
+        return { savedToCloud: false };
+      }
     }
     return { savedToCloud: true };
   } catch (err) {
     console.warn('Supabase project persist exception:', err);
+    return { savedToCloud: false };
+  }
+}
+
+export async function deleteProjectFromDb(projectId: string): Promise<{ deletedFromCloud: boolean }> {
+  const { client, status } = getSupabaseServerClient();
+  if (!client || !status.configured) {
+    return { deletedFromCloud: false };
+  }
+
+  try {
+    const { error } = await client.from('projects').delete().eq('id', projectId);
+    if (error) {
+      console.warn('Supabase project delete error:', error.message);
+      return { deletedFromCloud: false };
+    }
+    return { deletedFromCloud: true };
+  } catch {
+    return { deletedFromCloud: false };
+  }
+}
+
+export async function persistClientToDb(
+  clientProfile: ClientProfile
+): Promise<{ savedToCloud: boolean }> {
+  const { client, status } = getSupabaseServerClient();
+  if (!client || !status.configured) {
+    return { savedToCloud: false };
+  }
+
+  try {
+    const { error } = await client.from('clients').upsert({
+      id: clientProfile.id,
+      workspace_id: clientProfile.workspaceId || null,
+      owner_id: clientProfile.ownerId || null,
+      name: clientProfile.name,
+      company: clientProfile.company || null,
+      email: clientProfile.email || null,
+      phone: clientProfile.phone || null,
+      notes: clientProfile.notes || null,
+      tags: clientProfile.tags || [],
+      updated_at: new Date().toISOString(),
+    });
+    if (error) {
+      return { savedToCloud: false };
+    }
+    return { savedToCloud: true };
+  } catch {
     return { savedToCloud: false };
   }
 }

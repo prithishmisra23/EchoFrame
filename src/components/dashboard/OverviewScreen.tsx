@@ -5,6 +5,7 @@ import { useEchoFrame } from '@/lib/store';
 import { useOptionalAuth } from '@/lib/auth';
 import { EventConflict, EventLifecycleStatus, Incident, Project } from '@/lib/types';
 import { AutopilotBriefing } from './AutopilotBriefing';
+import { BusinessDashboard } from './BusinessDashboard';
 import {
   computeEventHealth,
   deriveEventLifecycleStatus,
@@ -29,6 +30,7 @@ import {
   KpiCard,
   Select,
   StatusIndicator,
+  Tabs,
   useToast,
 } from '@/components/ui';
 import {
@@ -157,6 +159,7 @@ export function OverviewScreen({ onOpenQrShare }: OverviewScreenProps = {}) {
   } = useEchoFrame();
 
   const auth = useOptionalAuth();
+  const accountType = auth?.user?.accountType ?? 'personal';
   const visibleProjects = useMemo(
     () => getVisibleProjectsForUser(auth?.user?.id),
     [getVisibleProjectsForUser, auth?.user?.id]
@@ -164,6 +167,8 @@ export function OverviewScreen({ onOpenQrShare }: OverviewScreenProps = {}) {
 
   const { toast } = useToast();
   const [activityFilter, setActivityFilter] = useState<'all' | 'incidents' | 'schedule' | 'approvals'>('all');
+  const [businessView, setBusinessView] = useState<'combined' | 'agency' | 'live_ops'>('combined');
+  const [checkedPersonalItems, setCheckedPersonalItems] = useState<Record<string, boolean>>({});
 
   const activeProject = useMemo(
     () => visibleProjects.find((p) => p.id === selectedProjectId) || visibleProjects[0],
@@ -273,19 +278,386 @@ export function OverviewScreen({ onOpenQrShare }: OverviewScreenProps = {}) {
     return (
       <EmptyState
         title="No events configured"
-        description="Create an event or launch the AI Event Operator to set up your workspace."
+        description={
+          accountType === 'personal'
+            ? 'Open Personal Event Studio to plan your birthday, celebration, or home gathering in seconds.'
+            : 'Create an event or launch the AI Event Operator to set up your workspace.'
+        }
         action={
-          <Button variant="primary" onClick={() => setActiveTab('operator')}>
-            Open AI Event Operator
+          <Button
+            variant="primary"
+            onClick={() =>
+              setActiveTab(accountType === 'personal' ? 'personal-studio' : 'operator')
+            }
+          >
+            {accountType === 'personal'
+              ? 'Open Personal Event Studio'
+              : 'Open AI Event Operator'}
           </Button>
         }
       />
     );
   }
 
+  // Friendly, uncluttered Home Event Overview for Personal workspaces
+  if (accountType === 'personal') {
+    const timelineItems =
+      (activeProject.agenda && activeProject.agenda.length > 0
+        ? activeProject.agenda.map((a) => ({
+            id: a.id,
+            time: a.time,
+            title: a.title,
+            detail: `${a.stage || 'Home Venue'}${a.speaker ? ` · ${a.speaker}` : ''}`,
+            status: a.status,
+          }))
+        : (activeProject.personalPlan?.timelineSuggestions || []).map((t, idx) => ({
+            id: `plan-tl-${idx}`,
+            time: t.time,
+            title: t.title,
+            detail: t.notes || `${t.durationMinutes || 30} min`,
+            status: 'upcoming',
+          }))) || [];
+
+    const personalChecklist: Array<{ id: string; label: string; detail?: string }> = [
+      ...(activeProject.personalPlan?.preparationChecklist || []).map((item, idx) => ({
+        id: `prep-${idx}`,
+        label: item,
+        detail: 'Preparation',
+      })),
+      ...(activeProject.personalPlan?.eventDayChecklist || []).map((item, idx) => ({
+        id: `day-${idx}`,
+        label: item,
+        detail: 'Event Day',
+      })),
+      ...activeTasks.slice(0, 6).map((t) => ({
+        id: `task-${t.id}`,
+        label: t.title,
+        detail: t.dueDate || 'Task',
+      })),
+    ];
+
+    const completedPersonalCount = personalChecklist.filter(
+      (item) => checkedPersonalItems[item.id]
+    ).length;
+
+    return (
+      <div className="space-y-6">
+        {/* Friendly Personal Event Hero Card */}
+        <Card padding="md">
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+            <div className="space-y-2 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Badge variant="info" size="sm">
+                  Personal Event Workspace
+                </Badge>
+                <Badge variant={getLifecycleVariant(lifecycleStatus)} size="sm" dot>
+                  {lifecycleStatus}
+                </Badge>
+                {activeProject.introvertMode?.enabled && (
+                  <Badge variant="accent" size="sm">
+                    Host Without Speaking Active
+                  </Badge>
+                )}
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
+                <h2
+                  className="text-xl font-semibold tracking-tight leading-snug"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  {activeProject.title}
+                </h2>
+                <Select
+                  value={activeProject.id}
+                  onChange={(e) => setSelectedProjectId(e.target.value)}
+                  aria-label="Switch active personal event"
+                  containerClassName="sm:w-64 flex-shrink-0"
+                  className="h-8 text-xs"
+                >
+                  {visibleProjects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+
+              <div
+                className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Calendar className="h-3.5 w-3.5" style={{ color: 'var(--text-tertiary)' }} />
+                  {activeProject.date}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <MapPin className="h-3.5 w-3.5" style={{ color: 'var(--text-tertiary)' }} />
+                  {activeProject.locationOrPlatform}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+              <Button
+                variant="primary"
+                size="sm"
+                leftIcon={<Radio className="h-3.5 w-3.5" />}
+                onClick={() => setActiveTab('stage-host')}
+              >
+                Host Without Speaking
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<Sparkles className="h-3.5 w-3.5" />}
+                onClick={() => setActiveTab('personal-studio')}
+              >
+                Personal Event Studio
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<QrCode className="h-3.5 w-3.5" />}
+                onClick={() => {
+                  if (onOpenQrShare) {
+                    onOpenQrShare(activeProject);
+                  } else {
+                    window.open(
+                      `/event/${encodeURIComponent(activeProject.id)}`,
+                      '_blank',
+                      'noopener,noreferrer'
+                    );
+                  }
+                }}
+              >
+                Guest QR Link
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                leftIcon={<Mic2 className="h-3.5 w-3.5" />}
+                onClick={() => setActiveTab('voice-inbox')}
+              >
+                Voice Command
+              </Button>
+            </div>
+          </div>
+        </Card>
+
+        {/* Simple 4-Card Home Event Summary */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <KpiCard
+            label="Event Timeline"
+            value={timelineItems.length}
+            subtitle="Planned moments & cues"
+            status="info"
+            icon={<Clock className="h-3.5 w-3.5" />}
+            onClick={() => setActiveTab('schedule')}
+          />
+          <KpiCard
+            label="Guests & Attendees"
+            value={activeProject.attendees?.length || activeProject.personalPlan?.expectedGuests || 0}
+            subtitle="Guest portal ready"
+            status="success"
+            icon={<Users className="h-3.5 w-3.5" />}
+            onClick={() => setActiveTab('attendees')}
+          />
+          <KpiCard
+            label="Simple Checklist"
+            value={`${completedPersonalCount}/${personalChecklist.length}`}
+            subtitle="Items checked off"
+            status={
+              personalChecklist.length > 0 && completedPersonalCount === personalChecklist.length
+                ? 'success'
+                : 'neutral'
+            }
+            icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+            onClick={() => setActiveTab('personal-studio')}
+          />
+          <KpiCard
+            label="AI Host Ready"
+            value="Live"
+            subtitle="Speaks & answers guests for you"
+            status="info"
+            icon={<Radio className="h-3.5 w-3.5" />}
+            onClick={() => setActiveTab('stage-host')}
+          />
+        </div>
+
+        {/* Timeline + Simple Checklist */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <Card padding="md">
+            <CardHeader
+              title="Event Timeline"
+              subtitle="Your celebration flow and key moments"
+              icon={<Clock className="h-4 w-4" />}
+              action={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setActiveTab('schedule')}
+                  rightIcon={<ArrowRight className="h-3.5 w-3.5" />}
+                >
+                  Edit Timeline
+                </Button>
+              }
+            />
+            <CardContent>
+              {timelineItems.length === 0 ? (
+                <EmptyState
+                  title="No timeline items yet"
+                  description="Describe your party or gathering in Personal Event Studio to generate a relaxed timeline."
+                  action={
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => setActiveTab('personal-studio')}
+                    >
+                      Open Personal Event Studio
+                    </Button>
+                  }
+                />
+              ) : (
+                <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
+                  {timelineItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="rounded-[10px] p-3 flex items-center justify-between gap-3"
+                      style={{
+                        background: 'var(--bg-surface-0)',
+                        border: '1px solid var(--border-subtle)',
+                      }}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-mono font-semibold" style={{ color: 'var(--accent)' }}>
+                          {item.time}
+                        </div>
+                        <div className="text-sm font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                          {item.title}
+                        </div>
+                        <div className="text-xs truncate" style={{ color: 'var(--text-secondary)' }}>
+                          {item.detail}
+                        </div>
+                      </div>
+                      <Badge variant={item.status === 'live' ? 'success' : 'info'} size="sm">
+                        {item.status}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card padding="md">
+            <CardHeader
+              title="Simple Checklist"
+              subtitle="Keep track of key prep without any overwhelm"
+              icon={<CheckCircle2 className="h-4 w-4" />}
+              action={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setActiveTab('personal-studio')}
+                >
+                  Update Plan
+                </Button>
+              }
+            />
+            <CardContent>
+              {personalChecklist.length === 0 ? (
+                <EmptyState
+                  title="Checklist is clear"
+                  description="Generate a checklist in Personal Event Studio or add guests and share your QR invite."
+                  action={
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => setActiveTab('personal-studio')}
+                    >
+                      Create Home Event Plan
+                    </Button>
+                  }
+                />
+              ) : (
+                <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
+                  {personalChecklist.map((item) => {
+                    const checked = Boolean(checkedPersonalItems[item.id]);
+                    return (
+                      <label
+                        key={item.id}
+                        className="flex items-start gap-2.5 rounded-[10px] p-3 cursor-pointer transition-default hover:bg-[var(--bg-surface-2)]"
+                        style={{
+                          background: 'var(--bg-surface-0)',
+                          border: '1px solid var(--border-subtle)',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setCheckedPersonalItems((prev) => ({
+                              ...prev,
+                              [item.id]: !prev[item.id],
+                            }))
+                          }
+                          className="mt-0.5"
+                          style={{ accentColor: 'var(--accent)' }}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className={`text-xs font-medium ${checked ? 'line-through opacity-60' : ''}`}
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            {item.label}
+                          </div>
+                          {item.detail && (
+                            <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+                              {item.detail}
+                            </div>
+                          )}
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
-      {/* Section A: Event Header */}
+      {/* Business Overview View Selector */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-heading">Business &amp; Operations Overview</h1>
+          <p className="text-body mt-0.5">
+            Agency portfolio health, client pipeline, budgets, and live event command center.
+          </p>
+        </div>
+        <Tabs
+          variant="segmented"
+          size="sm"
+          ariaLabel="Business overview mode"
+          value={businessView}
+          onChange={(id) => setBusinessView(id as 'combined' | 'agency' | 'live_ops')}
+          items={[
+            { id: 'combined', label: 'Full Overview' },
+            { id: 'agency', label: 'Agency Portfolio' },
+            { id: 'live_ops', label: 'Active Event Ops' },
+          ]}
+        />
+      </div>
+
+      {businessView !== 'live_ops' && <BusinessDashboard onNavigateTab={setActiveTab} />}
+
+      {businessView !== 'agency' && (
+        <div className="space-y-6">
+          {/* Section A: Event Header */}
       <Card padding="md">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
           <div className="space-y-2 min-w-0">
@@ -972,6 +1344,8 @@ export function OverviewScreen({ onOpenQrShare }: OverviewScreenProps = {}) {
           )}
         </CardContent>
       </Card>
+        </div>
+      )}
     </div>
   );
 }

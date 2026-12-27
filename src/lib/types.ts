@@ -7,6 +7,187 @@ export type EventLifecycleStatus =
   | 'Completed'
   | 'Archived';
 
+export type AccountType = 'personal' | 'business';
+
+export type WorkspaceRole = 'owner' | 'admin' | 'coordinator' | 'stage_manager' | 'viewer';
+
+export type PersonalEventCategory =
+  | 'birthday'
+  | 'anniversary'
+  | 'wedding'
+  | 'engagement'
+  | 'housewarming'
+  | 'house_party'
+  | 'family_gathering'
+  | 'religious_gathering'
+  | 'college_event'
+  | 'corporate_event'
+  | 'custom';
+
+export type VendorCategory =
+  | 'decoration'
+  | 'catering'
+  | 'photography'
+  | 'videography'
+  | 'sound'
+  | 'lighting'
+  | 'furniture'
+  | 'flowers'
+  | 'transportation'
+  | 'entertainment'
+  | 'security'
+  | 'venue'
+  | 'av_tech'
+  | 'hospitality'
+  | 'other';
+
+export interface WorkspaceInfo {
+  id: string;
+  name: string;
+  accountType: AccountType;
+  role: WorkspaceRole;
+  ownerId: string;
+  organizationName?: string;
+  createdAt?: string;
+}
+
+export interface ClientProfile {
+  id: string;
+  workspaceId?: string;
+  ownerId?: string;
+  name: string;
+  company?: string;
+  email?: string;
+  phone?: string;
+  eventCount?: number;
+  notes?: string;
+  tags?: string[];
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface DecorationReferenceImage {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataUrl: string;
+  uploadedAt: string;
+}
+
+export interface DecorationRequirement {
+  id: string;
+  projectId: string;
+  areaName: string;
+  title: string;
+  theme?: string;
+  colorPalette?: string[];
+  itemsNeeded: string[];
+  vendorId?: string;
+  vendorName?: string;
+  estimatedCost?: number;
+  quotedCost?: number;
+  actualCost?: number;
+  status:
+    | 'idea'
+    | 'planned'
+    | 'quoted'
+    | 'approved'
+    | 'ordered'
+    | 'setup_in_progress'
+    | 'ready';
+  referenceImages?: DecorationReferenceImage[];
+  internalNotes?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface BudgetItem {
+  id: string;
+  projectId: string;
+  category: VendorCategory | string;
+  title: string;
+  vendorId?: string;
+  vendorName?: string;
+  estimatedCost: number;
+  quotedAmount?: number;
+  actualCost?: number;
+  advancePaid?: number;
+  paymentStatus: 'unpaid' | 'advance_paid' | 'partial' | 'paid';
+  dueDate?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface IntrovertModeConfig {
+  enabled: boolean;
+  speakingFrequency: 'minimal' | 'balanced' | 'proactive';
+  quietMode: boolean;
+  autoRespondToGuests: boolean;
+  preferWrittenConfirmations?: boolean;
+}
+
+export interface PersonalEventPlan {
+  id?: string;
+  sourceDescription?: string;
+  category: PersonalEventCategory;
+  title?: string;
+  date?: string;
+  time?: string;
+  venue?: string;
+  expectedGuests?: number;
+  theme?: string;
+  estimatedBudget?: number;
+  activities?: string[];
+  foodCatering?: string[];
+  decorationPreferences?: string[];
+  soundMusicNeeds?: string[];
+  specialInstructions?: string;
+  timelineSuggestions?: Array<{
+    time: string;
+    title: string;
+    durationMinutes?: number;
+    notes?: string;
+  }>;
+  hostingScript?: string;
+  welcomeMessage?: string;
+  guestEngagementActivities?: string[];
+  gamesAndEntertainment?: string[];
+  announcementSchedule?: Array<{
+    time: string;
+    cue: string;
+    script: string;
+  }>;
+  preparationChecklist?: string[];
+  shoppingAndVendorNeeds?: Array<{
+    item: string;
+    category: VendorCategory | string;
+    notes?: string;
+    isSuggestedOnly?: boolean;
+  }>;
+  eventDayChecklist?: string[];
+  postEventFollowUps?: string[];
+  isSuggestedOnly: true;
+  generatedAt?: string;
+}
+
+export interface PublicPortalConfig {
+  publicEnabled: boolean;
+  showSchedule: boolean;
+  showSpeakers: boolean;
+  showVenue: boolean;
+  showWifi?: boolean;
+  showAnnouncements: boolean;
+  showQa: boolean;
+  showAssistant: boolean;
+  showDecorationsPreview?: boolean;
+  showSponsors: boolean;
+  showPolicies: boolean;
+  customWelcomeBanner?: string;
+}
+
 export type EchoFrameTab =
   | 'overview'
   | 'events'
@@ -23,7 +204,11 @@ export type EchoFrameTab =
   | 'dashboard'
   | 'projects'
   | 'command'
-  | 'agents';
+  | 'agents'
+  | 'personal-studio'
+  | 'clients'
+  | 'decorations'
+  | 'budget';
 
 export type IndicLanguageCode =
   | 'en-IN'
@@ -191,6 +376,10 @@ export interface Vendor {
   outstandingRequirements: string[];
   linkedIncidentIds: string[];
   operationalNotes: string;
+  quotationAmount?: number;
+  bookingStatus?: 'shortlisted' | 'quoted' | 'booked' | 'confirmed' | 'completed' | 'cancelled';
+  paymentStatus?: 'unpaid' | 'advance_paid' | 'partial' | 'paid';
+  deliverables?: string[];
 }
 
 export interface PodcastGuest {
@@ -232,6 +421,10 @@ export interface EventSponsor {
 export interface Project {
   id: string;
   ownerId?: string;
+  workspaceId?: string;
+  accountScope?: AccountType;
+  eventCategory?: PersonalEventCategory;
+  clientId?: string;
   type: ProjectType;
   title: string;
   description: string;
@@ -261,6 +454,13 @@ export interface Project {
   faqs?: EventFaq[];
   sponsors?: EventSponsor[];
   policies?: string[];
+  personalPlan?: PersonalEventPlan;
+  decorationItems?: DecorationRequirement[];
+  budgetItems?: BudgetItem[];
+  publicConfig?: PublicPortalConfig;
+  introvertMode?: IntrovertModeConfig;
+  hostCustomInstructions?: string;
+  hostPersonality?: HostPersonality;
   tags: string[];
 }
 
@@ -635,7 +835,13 @@ export type HostBehaviorType =
 export type HostPersonality =
   | 'warm_conversational'
   | 'energetic_mc'
-  | 'concise_professional';
+  | 'concise_professional'
+  | 'professional_emcee'
+  | 'friendly_casual'
+  | 'energetic_entertaining'
+  | 'elegant_formal'
+  | 'traditional_indian'
+  | 'minimal_speaking';
 
 export type HostResponseLength = 'short' | 'medium' | 'detailed';
 

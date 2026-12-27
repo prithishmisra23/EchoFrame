@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
-  checkRateLimit,
+  buildRateLimitHeaders,
+  checkRateLimitDistributed,
   createRateLimitResponse,
   getClientIp,
   sanitizeError,
@@ -14,7 +15,11 @@ export async function POST(req: Request) {
   let overrideApiKey: string | undefined;
 
   try {
-    const rl = checkRateLimit(`stt:${getClientIp(req)}`, STT_RATE_LIMIT, STT_RATE_WINDOW_MS);
+    const rl = await checkRateLimitDistributed(
+      `stt:${getClientIp(req)}`,
+      STT_RATE_LIMIT,
+      STT_RATE_WINDOW_MS
+    );
     if (!rl.allowed) {
       return createRateLimitResponse(rl, STT_RATE_LIMIT, {
         transcript: '',
@@ -46,7 +51,12 @@ export async function POST(req: Request) {
     const modelEntry = formData.get('model');
     const modeEntry = formData.get('mode');
     const apiKeyEntry = formData.get('apiKey');
-    overrideApiKey = typeof apiKeyEntry === 'string' ? apiKeyEntry : undefined;
+    overrideApiKey =
+      process.env.NODE_ENV === 'production'
+        ? undefined
+        : typeof apiKeyEntry === 'string'
+          ? apiKeyEntry
+          : undefined;
 
     if (!audioEntry || !(audioEntry instanceof Blob)) {
       return NextResponse.json(
@@ -93,7 +103,7 @@ export async function POST(req: Request) {
       return NextResponse.json(safeResult, { status: 502 });
     }
 
-    return NextResponse.json(safeResult);
+    return NextResponse.json(safeResult, { headers: buildRateLimitHeaders(rl, STT_RATE_LIMIT) });
   } catch (err: unknown) {
     const safeMessage = sanitizeError(err, [overrideApiKey]);
     return NextResponse.json(

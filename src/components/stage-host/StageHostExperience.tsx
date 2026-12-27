@@ -20,6 +20,7 @@ import type {
   HostPersonality,
   HostResponseLength,
   IndicLanguageCode,
+  IntrovertModeConfig,
 } from '@/lib/types';
 import {
   Badge,
@@ -39,8 +40,10 @@ import {
 } from '@/components/ui';
 import {
   AlertTriangle,
+  BellOff,
   Bot,
   Cable,
+  Cake,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -50,11 +53,13 @@ import {
   Copy,
   Download,
   Edit3,
+  Gamepad2,
   Headphones,
   Info,
   Layers,
   ListChecks,
   Megaphone,
+  MessageSquare,
   Mic,
   MicOff,
   Pause,
@@ -63,11 +68,14 @@ import {
   Radio,
   RefreshCw,
   RotateCcw,
+  Save,
   Send,
   ShieldAlert,
   Sparkles,
   Square,
+  Timer,
   UserCheck,
+  Utensils,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -125,9 +133,24 @@ const BULBUL_VOICES: Record<IndicLanguageCode, { value: string; label: string }[
 };
 
 const PERSONALITY_OPTIONS: { value: HostPersonality; label: string }[] = [
+  { value: 'professional_emcee', label: 'Professional Emcee' },
+  { value: 'friendly_casual', label: 'Friendly & Casual' },
+  { value: 'energetic_entertaining', label: 'Energetic & Entertaining' },
+  { value: 'elegant_formal', label: 'Elegant & Formal' },
+  { value: 'traditional_indian', label: 'Traditional Indian Host' },
+  { value: 'minimal_speaking', label: 'Minimal Speaking (Introvert Mode)' },
   { value: 'warm_conversational', label: 'Warm & Conversational' },
   { value: 'energetic_mc', label: 'Energetic Live MC' },
   { value: 'concise_professional', label: 'Concise Professional' },
+];
+
+const SPEAKING_FREQUENCY_OPTIONS: {
+  value: IntrovertModeConfig['speakingFrequency'];
+  label: string;
+}[] = [
+  { value: 'minimal', label: 'Quiet (Only Essential Cues)' },
+  { value: 'balanced', label: 'Balanced (Scheduled + Guest Q&A)' },
+  { value: 'proactive', label: 'Proactive (Engaging Transitions)' },
 ];
 
 const RESPONSE_LENGTH_OPTIONS: { value: HostResponseLength; label: string }[] = [
@@ -372,10 +395,12 @@ export function StageHostExperience() {
     projects,
     agents,
     announcements,
+    qaQuestions,
     proposals,
     sarvamSettings,
     selectedProjectId,
     setSelectedProjectId,
+    updateProject,
     createAnnouncement,
     updateAnnouncement,
     approveAnnouncement,
@@ -430,8 +455,23 @@ export function StageHostExperience() {
   );
   const [hostLanguage, setHostLanguage] = useState<IndicLanguageCode>('en-IN');
   const [hostVoiceId, setHostVoiceId] = useState<string>(BULBUL_VOICES['en-IN'][0].value);
-  const [hostPersonality, setHostPersonality] = useState<HostPersonality>('warm_conversational');
+  const [hostOverridesByProject, setHostOverridesByProject] = useState<
+    Record<
+      string,
+      {
+        personality?: HostPersonality;
+        customInstructions?: string;
+        introvertMode?: IntrovertModeConfig;
+        playedCueIds?: string[];
+      }
+    >
+  >({});
   const [hostResponseLength, setHostResponseLength] = useState<HostResponseLength>('medium');
+  const [autoRunnerActive, setAutoRunnerActive] = useState(false);
+  const [autoRunnerIntervalSec, setAutoRunnerIntervalSec] = useState(180);
+  const [autoRunnerCountdown, setAutoRunnerCountdown] = useState(180);
+  const [guestQuestionInput, setGuestQuestionInput] = useState('');
+  const [answeringGuestQa, setAnsweringGuestQa] = useState(false);
   const [conversationHistory, setConversationHistory] = useState<HostConversationTurn[]>([]);
   const [manualPromptText, setManualPromptText] = useState('');
   const [overrideAnnouncementText, setOverrideAnnouncementText] = useState('');
@@ -440,6 +480,59 @@ export function StageHostExperience() {
   const [hasLastHostResponse, setHasLastHostResponse] = useState(false);
 
   const eventProjectId = eventProject?.id;
+  const projectHostOverride = eventProjectId ? hostOverridesByProject[eventProjectId] : undefined;
+  const hostPersonality: HostPersonality =
+    projectHostOverride?.personality ?? eventProject?.hostPersonality ?? 'professional_emcee';
+  const hostCustomInstructions: string =
+    projectHostOverride?.customInstructions ?? eventProject?.hostCustomInstructions ?? '';
+  const introvertMode: IntrovertModeConfig = useMemo(
+    () =>
+      projectHostOverride?.introvertMode ??
+      eventProject?.introvertMode ?? {
+        enabled: eventProject?.accountScope === 'personal',
+        speakingFrequency: 'balanced',
+        quietMode: false,
+        autoRespondToGuests: true,
+        preferWrittenConfirmations: true,
+      },
+    [projectHostOverride?.introvertMode, eventProject?.introvertMode, eventProject?.accountScope]
+  );
+  const playedCueIds = useMemo(
+    () => projectHostOverride?.playedCueIds ?? [],
+    [projectHostOverride?.playedCueIds]
+  );
+
+  const setProjectOverride = useCallback(
+    (patch: {
+      personality?: HostPersonality;
+      customInstructions?: string;
+      introvertMode?: IntrovertModeConfig;
+      playedCueIds?: string[];
+    }) => {
+      if (!eventProjectId) return;
+      setHostOverridesByProject((prev) => ({
+        ...prev,
+        [eventProjectId]: {
+          ...prev[eventProjectId],
+          ...patch,
+        },
+      }));
+    },
+    [eventProjectId]
+  );
+
+  const projectWithHostConfig = useMemo(
+    () =>
+      eventProject
+        ? {
+            ...eventProject,
+            hostPersonality,
+            hostCustomInstructions: hostCustomInstructions.trim() || undefined,
+            introvertMode,
+          }
+        : null,
+    [eventProject, hostPersonality, hostCustomInstructions, introvertMode]
+  );
 
   const projectAnnouncements = useMemo(
     () => announcements.filter((a) => a.projectId === eventProjectId),
@@ -502,9 +595,41 @@ export function StageHostExperience() {
     [launchChecklist]
   );
 
+  const projectQaQuestions = useMemo(
+    () =>
+      qaQuestions.filter(
+        (q) =>
+          q.projectId === eventProjectId &&
+          (q.status === 'pending' || q.status === 'approved')
+      ),
+    [qaQuestions, eventProjectId]
+  );
+
+  const scheduledCues = useMemo(() => {
+    const planCues = (eventProject?.personalPlan?.announcementSchedule || []).map((item, idx) => ({
+      id: `plan-cue-${idx}`,
+      time: item.time,
+      cue: item.cue,
+      script: item.script,
+      source: 'Event Plan' as const,
+      announcementId: undefined as string | undefined,
+    }));
+
+    const approvedCues = approvedAnnouncements.map((ann) => ({
+      id: `ann-cue-${ann.id}`,
+      time: ann.approvedAt || ann.createdAt || 'Ready',
+      cue: ann.sessionTitle || ann.type.replace('_', ' '),
+      script: ann.script,
+      source: 'Approved Queue' as const,
+      announcementId: ann.id,
+    }));
+
+    return [...planCues, ...approvedCues];
+  }, [eventProject?.personalPlan?.announcementSchedule, approvedAnnouncements]);
+
   // Keep latest context in a ref for VoiceHostEngine
   const hostContextRef = useRef<VoiceHostTurnContext>({
-    project: eventProject || null,
+    project: projectWithHostConfig,
     approvedAnnouncements,
     conversationHistory,
     language: hostLanguage,
@@ -520,7 +645,7 @@ export function StageHostExperience() {
 
   useEffect(() => {
     hostContextRef.current = {
-      project: eventProject || null,
+      project: projectWithHostConfig,
       approvedAnnouncements,
       conversationHistory,
       language: hostLanguage,
@@ -534,7 +659,7 @@ export function StageHostExperience() {
       bargeInEnabled,
     };
   }, [
-    eventProject,
+    projectWithHostConfig,
     approvedAnnouncements,
     conversationHistory,
     hostLanguage,
@@ -1021,6 +1146,221 @@ export function StageHostExperience() {
       durationMs: 2500,
     });
   };
+
+  // --- Introvert Mode ("Host Without Speaking") Handlers ---
+
+  const persistHostConfig = useCallback(
+    (next: {
+      personality?: HostPersonality;
+      customInstructions?: string;
+      introvert?: IntrovertModeConfig;
+    }) => {
+      if (!eventProject) return;
+      updateProject({
+        ...eventProject,
+        hostPersonality: next.personality ?? hostPersonality,
+        hostCustomInstructions:
+          (next.customInstructions ?? hostCustomInstructions).trim() || undefined,
+        introvertMode: next.introvert ?? introvertMode,
+      });
+    },
+    [eventProject, updateProject, hostPersonality, hostCustomInstructions, introvertMode]
+  );
+
+  const handleToggleQuietMode = () => {
+    const nextQuiet = !introvertMode.quietMode;
+    const nextConfig: IntrovertModeConfig = {
+      ...introvertMode,
+      quietMode: nextQuiet,
+    };
+    setProjectOverride({ introvertMode: nextConfig });
+    persistHostConfig({ introvert: nextConfig });
+
+    if (nextQuiet) {
+      voiceEngineRef.current?.emergencyStop();
+      stopAudio();
+      setAutoRunnerActive(false);
+      syncEngineFlags();
+      setHostStatusMessage(
+        'Quiet Mode active — all AI speaking & automatic cues silenced for ceremonial/sensitive moments.'
+      );
+      toast({
+        title: 'Quiet Mode Enabled',
+        description: 'All AI speaking silenced immediately.',
+        variant: 'warning',
+        durationMs: 3000,
+      });
+    } else {
+      setHostStatusMessage('Quiet Mode ended — AI Host ready for scheduled cues & guest Q&A.');
+      toast({
+        title: 'Quiet Mode Disabled',
+        description: 'AI Host voice cues can now play when triggered.',
+        variant: 'info',
+        durationMs: 2500,
+      });
+    }
+  };
+
+  const handleRunScheduledCue = useCallback(
+    async (cue: {
+      id: string;
+      time: string;
+      cue: string;
+      script: string;
+      announcementId?: string;
+    }) => {
+      if (introvertMode.quietMode) {
+        toast({
+          title: 'Quiet Mode is active',
+          description: 'Turn off Quiet Mode to speak scheduled announcements aloud.',
+          variant: 'warning',
+        });
+        return;
+      }
+
+      const engine = voiceEngineRef.current;
+      if (!engine) return;
+
+      setProjectOverride({
+        playedCueIds: playedCueIds.includes(cue.id)
+          ? playedCueIds
+          : [...playedCueIds, cue.id],
+      });
+      await engine.speakDirectAnnouncement(cue.script, 'session_transition');
+      if (cue.announcementId) {
+        markAnnouncementPlayed(cue.announcementId);
+      }
+      if (eventProject) {
+        addActivityLog({
+          agentId: hostAgent?.id || 'agent-nova',
+          agentName: hostAgent?.name || 'Nova Thorne',
+          agentRole: 'stage_hosting_mc',
+          domain: 'event',
+          projectId: eventProject.id,
+          projectTitle: eventProject.title,
+          type: 'announcement_played',
+          message: `Introvert Mode ran scheduled cue "${cue.cue}" (${cue.time}).`,
+        });
+      }
+    },
+    [
+      introvertMode.quietMode,
+      markAnnouncementPlayed,
+      eventProject,
+      addActivityLog,
+      hostAgent,
+      toast,
+      playedCueIds,
+      setProjectOverride,
+    ]
+  );
+
+  const runDirectHostTurn = async (params: {
+    prompt: string;
+    behavior: HostBehaviorType;
+    userLabel?: string;
+  }) => {
+    if (introvertMode.quietMode) {
+      toast({
+        title: 'Quiet Mode is active',
+        description: 'Disable Quiet Mode before playing voice cues.',
+        variant: 'warning',
+      });
+      return;
+    }
+
+    setAnsweringGuestQa(true);
+    try {
+      const res = await fetch('/api/intelligence/host-turn', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          transcript: params.prompt,
+          behavior: params.behavior,
+          project: projectWithHostConfig,
+          approvedAnnouncements,
+          conversationHistory: conversationHistory.slice(-14),
+          language: hostLanguage,
+          personality: hostPersonality,
+          responseLength: hostResponseLength,
+          customInstructions: hostCustomInstructions.trim() || undefined,
+          introvertMode,
+          apiKey: sarvamSettings.apiKey || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.spokenText) {
+        throw new Error(data.error || 'Unable to generate host cue.');
+      }
+
+      const spokenText = String(data.spokenText).trim();
+      const engine = voiceEngineRef.current;
+      if (engine) {
+        if (params.userLabel) {
+          setConversationHistory((prev) =>
+            [
+              ...prev,
+              {
+                id: `guest-qa-${Date.now()}`,
+                role: 'user' as const,
+                text: params.userLabel!,
+                language: hostLanguage,
+                timestamp: new Date().toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                }),
+                provider: 'browser' as const,
+              },
+            ].slice(-40)
+          );
+        }
+        await engine.speakDirectAnnouncement(spokenText, params.behavior);
+      }
+    } catch (err) {
+      toast({
+        title: 'AI Host cue failed',
+        description: err instanceof Error ? err.message : 'Unable to reach AI Host.',
+        variant: 'danger',
+      });
+    } finally {
+      setAnsweringGuestQa(false);
+    }
+  };
+
+  const hasUnplayedScheduledCues = useMemo(
+    () => scheduledCues.some((c) => !playedCueIds.includes(c.id)),
+    [scheduledCues, playedCueIds]
+  );
+
+  const isAutoRunnerEffective =
+    autoRunnerActive &&
+    !introvertMode.quietMode &&
+    !isHumanTakeover &&
+    hasUnplayedScheduledCues;
+
+  useEffect(() => {
+    if (!isAutoRunnerEffective) return;
+    const nextCue = scheduledCues.find((c) => !playedCueIds.includes(c.id));
+    if (!nextCue) return;
+
+    const timer = window.setInterval(() => {
+      setAutoRunnerCountdown((prev) => {
+        if (prev <= 1) {
+          void handleRunScheduledCue(nextCue);
+          return autoRunnerIntervalSec;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [
+    isAutoRunnerEffective,
+    scheduledCues,
+    playedCueIds,
+    autoRunnerIntervalSec,
+    handleRunScheduledCue,
+  ]);
 
   const handleAnnounceApprovedProposal = async (
     proposalId: string,
@@ -2018,7 +2358,11 @@ export function StageHostExperience() {
                       label="Hosting Personality"
                       aria-label="Hosting Personality"
                       value={hostPersonality}
-                      onChange={(e) => setHostPersonality(e.target.value as HostPersonality)}
+                      onChange={(e) => {
+                        const nextP = e.target.value as HostPersonality;
+                        setProjectOverride({ personality: nextP });
+                        persistHostConfig({ personality: nextP });
+                      }}
                       options={PERSONALITY_OPTIONS}
                       className="h-9"
                     />
@@ -2032,6 +2376,40 @@ export function StageHostExperience() {
                       options={RESPONSE_LENGTH_OPTIONS}
                       className="h-9"
                     />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Textarea
+                      label="Custom Host Instructions"
+                      rows={3}
+                      value={hostCustomInstructions}
+                      onChange={(e) =>
+                        setProjectOverride({ customInstructions: e.target.value })
+                      }
+                      placeholder="e.g., Speak warmly in Hinglish, mention Dadaji's 60th milestone, keep cake-cutting joyful and brief..."
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+                        Sent to <code className="font-mono">/api/intelligence/host-turn</code>
+                      </span>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          persistHostConfig({ customInstructions: hostCustomInstructions });
+                          toast({
+                            title: 'Host instructions saved',
+                            description: 'Applied to live AI Host turns.',
+                            variant: 'success',
+                            durationMs: 2000,
+                          });
+                        }}
+                        leftIcon={<Save className="h-3 w-3" />}
+                      >
+                        Save Instructions
+                      </Button>
+                    </div>
                   </div>
                 </div>
               </CardContent>
@@ -2067,28 +2445,27 @@ export function StageHostExperience() {
                   }}
                 >
                   <p>
-                    EchoFrame plays audio locally from this browser tab. It does{' '}
-                    <strong style={{ color: 'var(--text-primary)' }}>not</strong> wirelessly or
-                    directly integrate with external PA hardware. Route laptop audio to the venue
-                    speaker using one of these physical paths:
+                    EchoFrame plays audio locally from this browser tab. Hardware PA speakers are{' '}
+                    <strong style={{ color: 'var(--text-primary)' }}>not</strong> auto-connected —
+                    route laptop audio to your room or venue speaker using one of these paths:
                   </p>
                   <ul className="list-disc pl-4 space-y-1 text-[11px]">
                     <li>
+                      <strong>Bluetooth Speaker (Home / Small Parties):</strong> Pair your home
+                      Bluetooth speaker in OS Sound Settings and set it as default output (or select
+                      it above).
+                    </li>
+                    <li>
                       <strong>3.5mm TRS / AUX Line-Out:</strong> Connect laptop headphone/line-out
-                      via a 3.5mm-to-dual-1/4&quot; TS or XLR DI box into a mixer stereo line-in
-                      channel.
+                      via audio cable (or XLR DI box) into your powered speaker or mixer line-in.
                     </li>
                     <li>
                       <strong>USB-C Audio Interface / DAC:</strong> Plug in a USB-C audio interface
-                      for balanced TRS/XLR output to the stage mixer, then select it above.
+                      for balanced TRS/XLR output to a venue mixer, then select it above.
                     </li>
                     <li>
-                      <strong>HDMI Audio Extraction:</strong> If feeding stage visuals via HDMI,
-                      de-embed audio at the AV switcher or venue projector.
-                    </li>
-                    <li>
-                      <strong>Acoustic Isolation Tip:</strong> Use a directional stage/host mic
-                      positioned away from the PA speakers and keep laptop system notifications muted.
+                      <strong>Acoustic Isolation Tip:</strong> Keep laptop system notifications
+                      muted and position microphones away from speakers to prevent echo.
                     </li>
                   </ul>
                 </div>
@@ -2096,8 +2473,371 @@ export function StageHostExperience() {
             </Card>
           </div>
 
-          {/* CENTER COLUMN (5 cols): Behavior Cues, Manual Override, Live Conversation */}
+          {/* CENTER COLUMN (5 cols): Introvert Mode, Behavior Cues, Manual Override, Live Conversation */}
           <div className="lg:col-span-5 space-y-4">
+            {/* Dedicated Introvert Mode: Host Without Speaking */}
+            <Card
+              padding="md"
+              style={{
+                borderColor: introvertMode.quietMode
+                  ? 'var(--status-danger-border)'
+                  : introvertMode.enabled
+                  ? 'var(--accent-border)'
+                  : 'var(--border-default)',
+              }}
+            >
+              <CardHeader
+                icon={<BellOff className="h-4 w-4" style={{ color: 'var(--accent)' }} />}
+                title='Introvert Mode — "Host Without Speaking"'
+                subtitle="Let the AI Emcee run announcements, activity cues, and guest Q&A on your behalf."
+                action={
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      variant={introvertMode.quietMode ? 'danger' : 'secondary'}
+                      size="sm"
+                      onClick={handleToggleQuietMode}
+                      leftIcon={<VolumeX className="h-3.5 w-3.5" />}
+                    >
+                      {introvertMode.quietMode ? 'Quiet Mode ON' : 'Quiet Mode'}
+                    </Button>
+                    <Button
+                      variant={isHumanTakeover ? 'primary' : 'danger'}
+                      size="sm"
+                      onClick={() => void handleToggleHumanTakeover()}
+                      leftIcon={<UserCheck className="h-3.5 w-3.5" />}
+                    >
+                      {isHumanTakeover ? 'Resume AI' : 'Emergency Takeover'}
+                    </Button>
+                  </div>
+                }
+              />
+              <CardContent className="space-y-3.5">
+                {introvertMode.quietMode && (
+                  <div
+                    role="status"
+                    className="rounded-[8px] px-3 py-2 flex items-center gap-2 text-xs font-medium"
+                    style={{
+                      background: 'var(--status-danger-bg)',
+                      border: '1px solid var(--status-danger-border)',
+                      color: 'var(--status-danger)',
+                    }}
+                  >
+                    <VolumeX className="h-4 w-4 flex-shrink-0" />
+                    <span>
+                      Quiet Mode Active — All AI speaking and scheduled auto-cues are silenced for
+                      ceremonial or sensitive moments.
+                    </span>
+                  </div>
+                )}
+
+                {/* Speaking Frequency & Mode Toggle */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
+                  <Select
+                    label="AI Speaking Frequency"
+                    value={introvertMode.speakingFrequency}
+                    onChange={(e) => {
+                      const nextConfig: IntrovertModeConfig = {
+                        ...introvertMode,
+                        enabled: true,
+                        speakingFrequency: e.target
+                          .value as IntrovertModeConfig['speakingFrequency'],
+                      };
+                      setProjectOverride({ introvertMode: nextConfig });
+                      persistHostConfig({ introvert: nextConfig });
+                    }}
+                    options={SPEAKING_FREQUENCY_OPTIONS}
+                    className="h-9"
+                  />
+
+                  <div className="flex items-center justify-between gap-2 rounded-[8px] px-3 h-9"
+                    style={{
+                      background: 'var(--bg-surface-0)',
+                      border: '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    <span className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+                      Auto-Timer Runner
+                    </span>
+                    <button
+                      type="button"
+                      disabled={introvertMode.quietMode || !hasUnplayedScheduledCues}
+                      onClick={() => {
+                        setAutoRunnerCountdown(autoRunnerIntervalSec);
+                        setAutoRunnerActive((v) => !v);
+                      }}
+                      className="text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      style={{
+                        color: isAutoRunnerEffective ? 'var(--status-success)' : 'var(--accent)',
+                      }}
+                    >
+                      {isAutoRunnerEffective
+                        ? `Running (${formatSeconds(autoRunnerCountdown)})`
+                        : 'Start Auto'}
+                    </button>
+                  </div>
+                </div>
+
+                {isAutoRunnerEffective && (
+                  <div className="flex items-center justify-between gap-2 text-[11px] px-2.5 py-1.5 rounded-[8px]"
+                    style={{
+                      background: 'var(--status-info-bg)',
+                      border: '1px solid var(--status-info-border)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Timer className="h-3.5 w-3.5" style={{ color: 'var(--status-info)' }} />
+                      Next scheduled cue triggers in <strong>{formatSeconds(autoRunnerCountdown)}</strong>
+                    </span>
+                    <Select
+                      aria-label="Auto-timer interval"
+                      value={String(autoRunnerIntervalSec)}
+                      onChange={(e) => {
+                        const sec = Number(e.target.value);
+                        setAutoRunnerIntervalSec(sec);
+                        setAutoRunnerCountdown(sec);
+                      }}
+                      options={[
+                        { value: '60', label: 'Every 1 min' },
+                        { value: '180', label: 'Every 3 min' },
+                        { value: '300', label: 'Every 5 min' },
+                        { value: '600', label: 'Every 10 min' },
+                      ]}
+                      className="h-7 text-[11px]"
+                    />
+                  </div>
+                )}
+
+                {/* Quick Activity Triggers */}
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                    1-Click Activity Cues (AI speaks for you)
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={answeringGuestQa || introvertMode.quietMode}
+                      onClick={() =>
+                        void runDirectHostTurn({
+                          prompt: `Deliver a warm welcome announcement for guests arriving at ${eventProject?.title || 'our gathering'}.`,
+                          behavior: 'welcome',
+                        })
+                      }
+                      leftIcon={<Sparkles className="h-3 w-3" />}
+                    >
+                      Welcome
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={answeringGuestQa || introvertMode.quietMode}
+                      onClick={() =>
+                        void runDirectHostTurn({
+                          prompt: `Invite everyone to gather near the main table for the Cake-Cutting celebration at ${eventProject?.title || 'our event'}.`,
+                          behavior: 'session_transition',
+                        })
+                      }
+                      leftIcon={<Cake className="h-3 w-3" />}
+                    >
+                      Cake-Cutting
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={answeringGuestQa || introvertMode.quietMode}
+                      onClick={() =>
+                        void runDirectHostTurn({
+                          prompt: `Announce that food, dinner, and refreshments are now open and warmly invite all guests to dine.`,
+                          behavior: 'break',
+                        })
+                      }
+                      leftIcon={<Utensils className="h-3 w-3" />}
+                    >
+                      Dinner / Food Call
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={answeringGuestQa || introvertMode.quietMode}
+                      onClick={() =>
+                        void runDirectHostTurn({
+                          prompt: `Kick off the next guest game or entertainment activity (${
+                            eventProject?.personalPlan?.gamesAndEntertainment?.[0] ||
+                            'interactive group activity'
+                          }) and invite guests to join in.`,
+                          behavior: 'session_transition',
+                        })
+                      }
+                      leftIcon={<Gamepad2 className="h-3 w-3" />}
+                    >
+                      Games / Activity Cue
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={answeringGuestQa || introvertMode.quietMode}
+                      onClick={() =>
+                        void runDirectHostTurn({
+                          prompt: `Deliver a heartfelt closing thank-you message to everyone who attended ${eventProject?.title || 'the event'}.`,
+                          behavior: 'closing',
+                        })
+                      }
+                      leftIcon={<CheckCircle2 className="h-3 w-3" />}
+                    >
+                      Closing
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Automatic Scheduled Announcements Runner */}
+                <div
+                  className="rounded-[10px] p-3 space-y-2"
+                  style={{
+                    background: 'var(--bg-surface-0)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+                      <Clock className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                      Scheduled Announcements ({scheduledCues.length})
+                    </span>
+                    <span className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+                      {playedCueIds.length}/{scheduledCues.length} played
+                    </span>
+                  </div>
+
+                  {scheduledCues.length === 0 ? (
+                    <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      No scheduled cues yet. Create a plan in Personal Event Studio or approve cues in
+                      Announcement Studio.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                      {scheduledCues.map((cue) => {
+                        const isPlayed = playedCueIds.includes(cue.id);
+                        return (
+                          <div
+                            key={cue.id}
+                            className="rounded-[8px] p-2 flex items-start justify-between gap-2"
+                            style={{
+                              background: 'var(--bg-surface-1)',
+                              border: '1px solid var(--border-subtle)',
+                              opacity: isPlayed ? 0.72 : 1,
+                            }}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <Badge variant={isPlayed ? 'success' : 'neutral'} size="sm">
+                                  {cue.time}
+                                </Badge>
+                                <span
+                                  className="text-[11px] font-semibold truncate"
+                                  style={{ color: 'var(--text-primary)' }}
+                                >
+                                  {cue.cue}
+                                </span>
+                              </div>
+                              <p
+                                className="text-[11px] line-clamp-2 mt-0.5"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                {cue.script}
+                              </p>
+                            </div>
+                            <Button
+                              variant={isPlayed ? 'ghost' : 'primary'}
+                              size="sm"
+                              disabled={introvertMode.quietMode}
+                              onClick={() => void handleRunScheduledCue(cue)}
+                              className="flex-shrink-0"
+                            >
+                              {isPlayed ? 'Replay' : 'Run Scheduled Cue'}
+                            </Button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Guest Question Answering Without Mic */}
+                <div
+                  className="rounded-[10px] p-3 space-y-2"
+                  style={{
+                    background: 'var(--bg-surface-0)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+                      <MessageSquare className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                      Answer Guest Questions Aloud
+                    </span>
+                    {projectQaQuestions.length > 0 && (
+                      <Badge variant="info" size="sm">
+                        {projectQaQuestions.length} Guest Q&amp;A
+                      </Badge>
+                    )}
+                  </div>
+
+                  {projectQaQuestions.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {projectQaQuestions.slice(0, 3).map((q) => (
+                        <button
+                          key={q.id}
+                          type="button"
+                          onClick={() => setGuestQuestionInput(q.questionText)}
+                          className="text-[11px] px-2 py-1 rounded-[6px] text-left truncate max-w-full cursor-pointer hover:bg-[var(--bg-surface-2)]"
+                          style={{
+                            background: 'var(--bg-surface-1)',
+                            border: '1px solid var(--border-subtle)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          {q.attendeeName}: {q.questionText}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const q = guestQuestionInput.trim();
+                      if (!q) return;
+                      setGuestQuestionInput('');
+                      void runDirectHostTurn({
+                        prompt: q,
+                        behavior: 'audience_qa',
+                        userLabel: `Guest question: ${q}`,
+                      });
+                    }}
+                    className="flex gap-2"
+                  >
+                    <Input
+                      value={guestQuestionInput}
+                      onChange={(e) => setGuestQuestionInput(e.target.value)}
+                      placeholder="Type a guest's question for AI to answer aloud..."
+                      aria-label="Guest question for AI to answer"
+                      containerClassName="flex-1"
+                    />
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      size="md"
+                      loading={answeringGuestQa}
+                      disabled={!guestQuestionInput.trim() || introvertMode.quietMode}
+                      leftIcon={<Volume2 className="h-3.5 w-3.5" />}
+                    >
+                      Speak Reply
+                    </Button>
+                  </form>
+                </div>
+              </CardContent>
+            </Card>
+
             {/* Hosting Behavior Cues & Manual Override */}
             <Card padding="md">
               <CardHeader

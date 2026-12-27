@@ -23,6 +23,10 @@ import { IntegrationsScreen } from '@/components/settings/IntegrationsScreen';
 import { SettingsScreen } from '@/components/settings/SettingsScreen';
 import { AgentStudio } from '@/components/agents/AgentStudio';
 import { EventOperator } from '@/components/operator/EventOperator';
+import { PersonalEventStudio } from '@/components/personal/PersonalEventStudio';
+import { ClientManager } from '@/components/clients/ClientManager';
+import { DecorationPlanner } from '@/components/decorations/DecorationPlanner';
+import { BudgetManager } from '@/components/budget/BudgetManager';
 import { ProjectDetailModal } from '@/components/projects/ProjectDetailModal';
 import { CreateProjectModal } from '@/components/projects/CreateProjectModal';
 import { EventOnboardingWizard } from '@/components/onboarding/EventOnboardingWizard';
@@ -37,6 +41,7 @@ export default function Home() {
   const { user, isLoading, isAuthenticated } = useAuth();
   const {
     activeTab,
+    setActiveTab,
     agents,
     getVisibleProjectsForUser,
     activeApprovalTask,
@@ -44,6 +49,18 @@ export default function Home() {
     activeExecutionResult,
     setActiveExecutionResult,
   } = useEchoFrame();
+
+  useEffect(() => {
+    if (
+      user?.accountType === 'personal' &&
+      (activeTab === 'clients' ||
+        activeTab === 'decorations' ||
+        activeTab === 'budget' ||
+        activeTab === 'operations')
+    ) {
+      setActiveTab('overview');
+    }
+  }, [user?.accountType, activeTab, setActiveTab]);
 
   const visibleProjects = useMemo(
     () => getVisibleProjectsForUser(user?.id),
@@ -183,10 +200,18 @@ export default function Home() {
         return <SettingsScreen />;
       case 'agents':
         return <AgentStudio />;
+      case 'personal-studio':
+        return <PersonalEventStudio />;
+      case 'clients':
+        return <ClientManager />;
+      case 'decorations':
+        return <DecorationPlanner />;
+      case 'budget':
+        return <BudgetManager />;
       case 'operator':
         return <EventOperator />;
       default:
-        return <OverviewScreen />;
+        return <OverviewScreen onOpenQrShare={(project) => setQrShareProject(project)} />;
     }
   };
 

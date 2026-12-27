@@ -52,8 +52,59 @@ const DELIVERY_STATUS_META: Record<
   issue: { label: 'Operational Issue', tone: 'danger' },
 };
 
+const BOOKING_STATUS_META: Record<
+  NonNullable<Vendor['bookingStatus']>,
+  { label: string; variant: BadgeVariant }
+> = {
+  shortlisted: { label: 'Shortlisted', variant: 'neutral' },
+  quoted: { label: 'Quoted', variant: 'info' },
+  booked: { label: 'Booked', variant: 'info' },
+  confirmed: { label: 'Confirmed', variant: 'success' },
+  completed: { label: 'Completed', variant: 'success' },
+  cancelled: { label: 'Cancelled', variant: 'danger' },
+};
+
+const PAYMENT_STATUS_META: Record<
+  NonNullable<Vendor['paymentStatus']>,
+  { label: string; variant: BadgeVariant }
+> = {
+  unpaid: { label: 'Unpaid', variant: 'danger' },
+  advance_paid: { label: 'Advance Paid', variant: 'warning' },
+  partial: { label: 'Partially Paid', variant: 'info' },
+  paid: { label: 'Paid', variant: 'success' },
+};
+
+const BASE_VENDOR_CATEGORIES = [
+  'Decoration',
+  'Catering',
+  'Photography',
+  'Videography',
+  'Sound',
+  'Lighting',
+  'Furniture',
+  'Flowers',
+  'Transportation',
+  'Entertainment',
+  'Security',
+  'Venue',
+  'AV/Projector',
+  'Fiber Wi-Fi',
+  'Signage',
+  'Power & Backup',
+  'Hospitality',
+  'Other',
+];
+
+function formatInr(amount: number): string {
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 0,
+  }).format(amount);
+}
+
 export function VendorManager() {
-  const { projects, selectedProjectId, incidents, addVendor, updateVendor } = useEchoFrame();
+  const { projects, selectedProjectId, incidents, addVendor, updateVendor, updateProject } = useEchoFrame();
   const { toast } = useToast();
 
   const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0];
@@ -89,12 +140,16 @@ export function VendorManager() {
   const [editingVendor, setEditingVendor] = useState<(Vendor & { _projectId: string }) | null>(null);
   const [formProjectId, setFormProjectId] = useState(activeProject?.id || projects[0]?.id || '');
   const [formName, setFormName] = useState('');
-  const [formCategory, setFormCategory] = useState('AV/Projector');
+  const [formCategory, setFormCategory] = useState('Decoration');
   const [formContactName, setFormContactName] = useState('');
   const [formPhone, setFormPhone] = useState('');
   const [formEmail, setFormEmail] = useState('');
   const [formLocation, setFormLocation] = useState('');
   const [formStatus, setFormStatus] = useState<Vendor['deliveryStatus']>('scheduled');
+  const [formQuotation, setFormQuotation] = useState('');
+  const [formBookingStatus, setFormBookingStatus] = useState<'' | NonNullable<Vendor['bookingStatus']>>('');
+  const [formPaymentStatus, setFormPaymentStatus] = useState<'' | NonNullable<Vendor['paymentStatus']>>('');
+  const [formDeliverables, setFormDeliverables] = useState('');
   const [formReq, setFormReq] = useState('');
   const [formNotes, setFormNotes] = useState('');
 
@@ -102,13 +157,7 @@ export function VendorManager() {
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
 
   const categories = useMemo(() => {
-    const set = new Set<string>([
-      'AV/Projector',
-      'Catering',
-      'Fiber Wi-Fi',
-      'Signage',
-      'Power & Backup',
-    ]);
+    const set = new Set<string>(BASE_VENDOR_CATEGORIES);
     vendors.forEach((v) => v.serviceCategory && set.add(v.serviceCategory));
     return Array.from(set);
   }, [vendors]);
@@ -119,7 +168,7 @@ export function VendorManager() {
       if (filterDelivery !== 'all' && v.deliveryStatus !== filterDelivery) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const hay = `${v.name} ${v.serviceCategory} ${v.contactName} ${v.assignedLocation} ${v.operationalNotes}`.toLowerCase();
+        const hay = `${v.name} ${v.serviceCategory} ${v.contactName} ${v.assignedLocation} ${v.operationalNotes} ${(v.deliverables || []).join(' ')} ${v._projectTitle}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -130,12 +179,16 @@ export function VendorManager() {
     setEditingVendor(null);
     setFormProjectId(activeProject?.id || projects[0]?.id || '');
     setFormName('');
-    setFormCategory('AV/Projector');
+    setFormCategory('Decoration');
     setFormContactName('');
     setFormPhone('');
     setFormEmail('');
     setFormLocation('');
     setFormStatus('scheduled');
+    setFormQuotation('');
+    setFormBookingStatus('');
+    setFormPaymentStatus('');
+    setFormDeliverables('');
     setFormReq('');
     setFormNotes('');
     setVendorDialogOpen(true);
@@ -151,6 +204,10 @@ export function VendorManager() {
     setFormEmail(vendor.email);
     setFormLocation(vendor.assignedLocation);
     setFormStatus(vendor.deliveryStatus);
+    setFormQuotation(vendor.quotationAmount !== undefined ? String(vendor.quotationAmount) : '');
+    setFormBookingStatus(vendor.bookingStatus || '');
+    setFormPaymentStatus(vendor.paymentStatus || '');
+    setFormDeliverables((vendor.deliverables || []).join('\n'));
     setFormReq(vendor.outstandingRequirements.join('\n'));
     setFormNotes(vendor.operationalNotes);
     setVendorDialogOpen(true);
@@ -164,21 +221,52 @@ export function VendorManager() {
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean);
+    const parsedDeliverables = formDeliverables
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const parsedQuotation = formQuotation.trim() ? Number(formQuotation) : undefined;
+    const bookingStatus = formBookingStatus || undefined;
+    const paymentStatus = formPaymentStatus || undefined;
 
     if (editingVendor) {
-      updateVendor(editingVendor._projectId, {
+      const updatedVendor: Vendor = {
         id: editingVendor.id,
         name: formName.trim(),
         serviceCategory: formCategory,
         contactName: formContactName.trim() || 'Operations Desk',
-        phone: formPhone.trim() || '+91 98000 00000',
-        email: formEmail.trim() || 'ops@vendor.in',
+        phone: formPhone.trim() || '',
+        email: formEmail.trim() || '',
         assignedLocation: formLocation.trim() || 'Main Venue',
         deliveryStatus: formStatus,
         outstandingRequirements: parsedReqs,
         linkedIncidentIds: editingVendor.linkedIncidentIds,
         operationalNotes: formNotes.trim(),
-      });
+        quotationAmount:
+          parsedQuotation !== undefined && !Number.isNaN(parsedQuotation) ? parsedQuotation : undefined,
+        bookingStatus,
+        paymentStatus,
+        deliverables: parsedDeliverables.length > 0 ? parsedDeliverables : undefined,
+      };
+
+      if (formProjectId !== editingVendor._projectId) {
+        const oldProj = projects.find((p) => p.id === editingVendor._projectId);
+        const newProj = projects.find((p) => p.id === formProjectId);
+        if (oldProj) {
+          updateProject({
+            ...oldProj,
+            vendors: (oldProj.vendors || []).filter((v) => v.id !== editingVendor.id),
+          });
+        }
+        if (newProj) {
+          updateProject({
+            ...newProj,
+            vendors: [updatedVendor, ...(newProj.vendors || [])],
+          });
+        }
+      } else {
+        updateVendor(editingVendor._projectId, updatedVendor);
+      }
       toast({
         title: 'Vendor updated',
         description: `${formName.trim()} changes saved.`,
@@ -189,13 +277,18 @@ export function VendorManager() {
         name: formName.trim(),
         serviceCategory: formCategory,
         contactName: formContactName.trim() || 'Operations Desk',
-        phone: formPhone.trim() || '+91 98000 00000',
-        email: formEmail.trim() || 'ops@vendor.in',
+        phone: formPhone.trim() || '',
+        email: formEmail.trim() || '',
         assignedLocation: formLocation.trim() || 'Main Venue',
         deliveryStatus: formStatus,
         outstandingRequirements: parsedReqs,
         linkedIncidentIds: [],
         operationalNotes: formNotes.trim(),
+        quotationAmount:
+          parsedQuotation !== undefined && !Number.isNaN(parsedQuotation) ? parsedQuotation : undefined,
+        bookingStatus,
+        paymentStatus,
+        deliverables: parsedDeliverables.length > 0 ? parsedDeliverables : undefined,
       });
       toast({
         title: 'Vendor added',
@@ -337,12 +430,12 @@ export function VendorManager() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Vendor &amp; Category</TableHead>
+              <TableHead>Vendor &amp; Event</TableHead>
               <TableHead>Contact</TableHead>
-              <TableHead>Assigned Location</TableHead>
+              <TableHead>Quote, Booking &amp; Payment</TableHead>
               <TableHead>Delivery Status</TableHead>
-              <TableHead>Requirements &amp; Incidents</TableHead>
-              <TableHead>Operational Notes</TableHead>
+              <TableHead>Deliverables &amp; Requirements</TableHead>
+              <TableHead>Notes</TableHead>
               <TableHead align="right">Actions</TableHead>
             </TableRow>
           </TableHeader>
@@ -364,11 +457,13 @@ export function VendorManager() {
                         <Badge variant="neutral" size="sm">
                           {vendor.serviceCategory}
                         </Badge>
-                        {!selectedProjectId && (
-                          <span className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
-                            {vendor._projectTitle}
-                          </span>
-                        )}
+                        <span className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+                          {vendor._projectTitle}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                        <MapPin className="h-3 w-3 flex-shrink-0" style={{ color: 'var(--accent)' }} />
+                        <span>{vendor.assignedLocation}</span>
                       </div>
                     </div>
                   </TableCell>
@@ -379,16 +474,39 @@ export function VendorManager() {
                         {vendor.contactName}
                       </div>
                       <div className="font-mono" style={{ color: 'var(--text-secondary)' }}>
-                        {vendor.phone}
+                        {vendor.phone || '—'}
                       </div>
-                      <div style={{ color: 'var(--text-tertiary)' }}>{vendor.email}</div>
+                      <div style={{ color: 'var(--text-tertiary)' }}>{vendor.email || '—'}</div>
                     </div>
                   </TableCell>
 
                   <TableCell>
-                    <div className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-primary)' }}>
-                      <MapPin className="h-3.5 w-3.5 flex-shrink-0" style={{ color: 'var(--accent)' }} />
-                      <span>{vendor.assignedLocation}</span>
+                    <div className="space-y-1 text-xs">
+                      <div className="font-mono font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {vendor.quotationAmount !== undefined
+                          ? formatInr(vendor.quotationAmount)
+                          : 'Quote not recorded'}
+                      </div>
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {vendor.bookingStatus ? (
+                          <Badge variant={BOOKING_STATUS_META[vendor.bookingStatus].variant} size="sm">
+                            {BOOKING_STATUS_META[vendor.bookingStatus].label}
+                          </Badge>
+                        ) : (
+                          <Badge variant="neutral" size="sm">
+                            Booking unset
+                          </Badge>
+                        )}
+                        {vendor.paymentStatus ? (
+                          <Badge variant={PAYMENT_STATUS_META[vendor.paymentStatus].variant} size="sm">
+                            {PAYMENT_STATUS_META[vendor.paymentStatus].label}
+                          </Badge>
+                        ) : (
+                          <Badge variant="neutral" size="sm">
+                            Payment unset
+                          </Badge>
+                        )}
+                      </div>
                     </div>
                   </TableCell>
 
@@ -419,6 +537,11 @@ export function VendorManager() {
 
                   <TableCell>
                     <div className="space-y-1">
+                      {(vendor.deliverables?.length || 0) > 0 && (
+                        <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                          {vendor.deliverables!.length} deliverable{vendor.deliverables!.length > 1 ? 's' : ''}
+                        </div>
+                      )}
                       <Badge
                         variant={vendor.outstandingRequirements.length > 0 ? 'warning' : 'success'}
                         size="sm"
@@ -518,7 +641,7 @@ export function VendorManager() {
                   </div>
                 </div>
 
-                {/* Contact Row */}
+                {/* Contact & Commercial Summary Row */}
                 <div
                   className="rounded-[10px] p-3 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs"
                   style={{
@@ -535,13 +658,86 @@ export function VendorManager() {
                     style={{ color: 'var(--text-secondary)' }}
                   >
                     <Phone className="h-3.5 w-3.5 flex-shrink-0" style={{ color: 'var(--text-tertiary)' }} />
-                    <span className="truncate">{vendor.phone}</span>
+                    <span className="truncate">{vendor.phone || '—'}</span>
                   </div>
                   <div className="flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
                     <Mail className="h-3.5 w-3.5 flex-shrink-0" style={{ color: 'var(--text-tertiary)' }} />
-                    <span className="truncate">{vendor.email}</span>
+                    <span className="truncate">{vendor.email || '—'}</span>
                   </div>
                 </div>
+
+                {/* Event, Quotation, Booking & Payment (never fabricated) */}
+                <div
+                  className="rounded-[10px] p-3 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs"
+                  style={{
+                    background: 'var(--bg-surface-0)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+                      Assigned Event
+                    </div>
+                    <div className="font-medium truncate mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                      {vendor._projectTitle}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+                      Quotation
+                    </div>
+                    <div className="font-mono font-semibold mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                      {vendor.quotationAmount !== undefined ? formatInr(vendor.quotationAmount) : 'Not recorded'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+                      Booking Status
+                    </div>
+                    <div className="mt-0.5">
+                      {vendor.bookingStatus ? (
+                        <Badge variant={BOOKING_STATUS_META[vendor.bookingStatus].variant} size="sm">
+                          {BOOKING_STATUS_META[vendor.bookingStatus].label}
+                        </Badge>
+                      ) : (
+                        <span style={{ color: 'var(--text-tertiary)' }}>Not set</span>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+                      Payment Status
+                    </div>
+                    <div className="mt-0.5">
+                      {vendor.paymentStatus ? (
+                        <Badge variant={PAYMENT_STATUS_META[vendor.paymentStatus].variant} size="sm">
+                          {PAYMENT_STATUS_META[vendor.paymentStatus].label}
+                        </Badge>
+                      ) : (
+                        <span style={{ color: 'var(--text-tertiary)' }}>Not set</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Deliverables List */}
+                {(vendor.deliverables?.length || 0) > 0 && (
+                  <div className="space-y-1.5">
+                    <div
+                      className="text-[11px] font-semibold uppercase tracking-wider"
+                      style={{ color: 'var(--text-tertiary)' }}
+                    >
+                      Deliverables ({vendor.deliverables!.length})
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {vendor.deliverables!.map((deliv, i) => (
+                        <Badge key={`${deliv}-${i}`} variant="neutral" size="sm">
+                          {deliv}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Outstanding Requirements */}
                 <div className="space-y-2">
@@ -733,19 +929,17 @@ export function VendorManager() {
             ))}
           </Select>
 
-          {!editingVendor && (
-            <Select
-              label="Event"
-              value={formProjectId}
-              onChange={(e) => setFormProjectId(e.target.value)}
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </Select>
-          )}
+          <Select
+            label="Assigned Event"
+            value={formProjectId}
+            onChange={(e) => setFormProjectId(e.target.value)}
+          >
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title}
+              </option>
+            ))}
+          </Select>
 
           <Select
             label="Delivery Status"
@@ -753,6 +947,45 @@ export function VendorManager() {
             onChange={(e) => setFormStatus(e.target.value as Vendor['deliveryStatus'])}
           >
             {Object.entries(DELIVERY_STATUS_META).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v.label}
+              </option>
+            ))}
+          </Select>
+
+          <Input
+            label="Quotation Amount (INR, Optional)"
+            type="number"
+            min="0"
+            value={formQuotation}
+            onChange={(e) => setFormQuotation(e.target.value)}
+            placeholder="Leave blank if not quoted"
+          />
+
+          <Select
+            label="Booking Status (Optional)"
+            value={formBookingStatus}
+            onChange={(e) =>
+              setFormBookingStatus(e.target.value as '' | NonNullable<Vendor['bookingStatus']>)
+            }
+          >
+            <option value="">— Not recorded —</option>
+            {Object.entries(BOOKING_STATUS_META).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v.label}
+              </option>
+            ))}
+          </Select>
+
+          <Select
+            label="Payment Status (Optional)"
+            value={formPaymentStatus}
+            onChange={(e) =>
+              setFormPaymentStatus(e.target.value as '' | NonNullable<Vendor['paymentStatus']>)
+            }
+          >
+            <option value="">— Not recorded —</option>
+            {Object.entries(PAYMENT_STATUS_META).map(([k, v]) => (
               <option key={k} value={k}>
                 {v.label}
               </option>
@@ -787,6 +1020,16 @@ export function VendorManager() {
             onChange={(e) => setFormLocation(e.target.value)}
             placeholder="e.g. Hall B — AV Booth"
           />
+
+          <div className="sm:col-span-2">
+            <Textarea
+              label="Deliverables (one per line)"
+              rows={2}
+              value={formDeliverables}
+              onChange={(e) => setFormDeliverables(e.target.value)}
+              placeholder="12x10ft LED Backdrop&#10;Stage Floral Arch&#10;2x Wireless Lapel Mics"
+            />
+          </div>
 
           <div className="sm:col-span-2">
             <Textarea

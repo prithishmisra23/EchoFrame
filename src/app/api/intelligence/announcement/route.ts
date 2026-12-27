@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { generateAnnouncementScript } from '@/lib/intelligence/event-intelligence';
 import {
-  checkRateLimit,
+  buildRateLimitHeaders,
+  checkRateLimitDistributed,
   createRateLimitResponse,
   getClientIp,
   sanitizeError,
@@ -26,7 +27,7 @@ export async function POST(req: Request) {
   let overrideApiKey: string | undefined;
 
   try {
-    const rl = checkRateLimit(
+    const rl = await checkRateLimitDistributed(
       `intel-announcement:${getClientIp(req)}`,
       ANNOUNCEMENT_RATE_LIMIT,
       ANNOUNCEMENT_RATE_WINDOW_MS
@@ -55,7 +56,12 @@ export async function POST(req: Request) {
       customInstructions?: string;
       apiKey?: string;
     };
-    overrideApiKey = typeof apiKey === 'string' ? apiKey : undefined;
+    overrideApiKey =
+      process.env.NODE_ENV === 'production'
+        ? undefined
+        : typeof apiKey === 'string'
+          ? apiKey
+          : undefined;
 
     const resolvedType: AnnouncementType =
       type && VALID_TYPES.includes(type) ? type : 'custom';
@@ -71,12 +77,15 @@ export async function POST(req: Request) {
       apiKey: overrideApiKey,
     });
 
-    return NextResponse.json({
-      success: true,
-      ...result.announcement,
-      provider: result.provider,
-      isConfigured: result.isConfigured,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        ...result.announcement,
+        provider: result.provider,
+        isConfigured: result.isConfigured,
+      },
+      { headers: buildRateLimitHeaders(rl, ANNOUNCEMENT_RATE_LIMIT) }
+    );
   } catch (err: unknown) {
     const safeMessage = sanitizeError(err, [overrideApiKey]);
     return NextResponse.json(

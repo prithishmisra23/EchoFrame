@@ -1,18 +1,21 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
+  AlertTriangle,
   ArrowRight,
+  Building2,
   CheckCircle2,
   Database,
   KeyRound,
   LogOut,
   Mic,
   Moon,
+  PartyPopper,
+  ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Sun,
 } from 'lucide-react';
 import {
@@ -31,17 +34,60 @@ export default function LoginPage() {
   const router = useRouter();
   const { toast } = useToast();
   const { resolvedTheme, toggleTheme } = useTheme();
-  const { user, authMode, isSupabaseConfigured, signIn, signOut, continueAsDemo, isLoading } =
-    useAuth();
+  const {
+    user,
+    authMode,
+    signIn,
+    signOut,
+    continueAsDemo,
+    switchWorkspace,
+    isLoading,
+  } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [pendingDemoMode, setPendingDemoMode] = useState<'personal' | 'business' | null>(null);
+  const demoNavHandledRef = useRef(false);
+
+  const isProductionBlocked = authMode === 'supabase_required';
+  const showDemoEntries = authMode !== 'supabase_required';
+
+  useEffect(() => {
+    if (!pendingDemoMode || !user?.isDemo || demoNavHandledRef.current) return;
+    const targetWorkspace = user.workspaces.find(
+      (ws) => ws.accountType === pendingDemoMode
+    );
+    if (targetWorkspace && user.workspaceId !== targetWorkspace.id) {
+      switchWorkspace(targetWorkspace.id);
+      return;
+    }
+    demoNavHandledRef.current = true;
+    const modeLabel = pendingDemoMode === 'personal' ? 'Personal Event' : 'Business Agency';
+    toast({
+      title: `Demo ${modeLabel} Workspace Active`,
+      description:
+        pendingDemoMode === 'personal'
+          ? 'Previewing streamlined Personal Event Studio & Host Without Speaking.'
+          : 'Previewing full Business Agency Workspace with Clients, Budgets & Operations.',
+      variant: 'info',
+    });
+    router.push('/');
+  }, [pendingDemoMode, user, switchWorkspace, router, toast]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (isProductionBlocked) {
+      const msg =
+        'Production authentication requires Supabase configuration (NEXT_PUBLIC_SUPABASE_URL & NEXT_PUBLIC_SUPABASE_ANON_KEY).';
+      setError(msg);
+      toast({ title: 'Supabase required in production', description: msg, variant: 'danger' });
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -58,7 +104,7 @@ export default function LoginPage() {
         description:
           authMode === 'supabase'
             ? 'Authenticated via Supabase Auth.'
-            : 'Signed in using Local Development Auth.',
+            : 'Signed in using Local Development Mode.',
         variant: 'success',
       });
       router.push('/');
@@ -67,14 +113,11 @@ export default function LoginPage() {
     }
   };
 
-  const handleDemoEntry = () => {
+  const handleDemoEntry = (mode: 'personal' | 'business') => {
+    if (isProductionBlocked) return;
+    demoNavHandledRef.current = false;
     continueAsDemo();
-    toast({
-      title: 'Demo Workspace Active',
-      description: 'Entered as Demo Organizer with seeded Think for Bharat 1.0 & Summit events.',
-      variant: 'info',
-    });
-    router.push('/');
+    setPendingDemoMode(mode);
   };
 
   const handleSignOut = async () => {
@@ -86,13 +129,20 @@ export default function LoginPage() {
     });
   };
 
+  const authBadge =
+    authMode === 'supabase'
+      ? { variant: 'success' as const, label: 'Supabase Auth' }
+      : authMode === 'supabase_required'
+      ? { variant: 'danger' as const, label: 'Supabase Required (Production)' }
+      : { variant: 'warning' as const, label: 'Local Development Mode — Not for Production' };
+
   return (
     <div
       className="min-h-screen flex flex-col justify-between px-4 py-6 sm:px-6 lg:px-8"
       style={{ background: 'var(--bg-app)', color: 'var(--text-primary)' }}
     >
       {/* Top Bar */}
-      <header className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4">
+      <header className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4 flex-wrap">
         <Link href="/" className="flex items-center gap-2.5 group">
           <div
             className="flex h-9 w-9 items-center justify-center rounded-[10px]"
@@ -109,14 +159,14 @@ export default function LoginPage() {
               EchoFrame
             </span>
             <span className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
-              Sarvam-First AI Event OS
+              Universal Personal &amp; Business AI Event OS
             </span>
           </div>
         </Link>
 
-        <div className="flex items-center gap-2">
-          <Badge variant={isSupabaseConfigured ? 'success' : 'warning'} dot>
-            {isSupabaseConfigured ? 'Supabase Auth' : 'Local Dev Mode'}
+        <div className="flex items-center gap-2 flex-wrap">
+          <Badge variant={authBadge.variant} dot>
+            {authBadge.label}
           </Badge>
           <Button
             variant="secondary"
@@ -143,16 +193,71 @@ export default function LoginPage() {
           <Card padding="lg">
             <CardHeader
               title="Sign in to EchoFrame"
-              subtitle="Access your organizer workspace, private events, and live stage operations."
+              subtitle="Access your personal celebration studio or business event agency workspace."
               icon={<KeyRound className="h-4 w-4" />}
               action={
-                <Badge variant={authMode === 'supabase' ? 'success' : 'info'}>
-                  {authMode === 'supabase' ? 'Supabase Connected' : 'Local Dev Auth'}
+                <Badge variant={authBadge.variant}>
+                  {authMode === 'supabase'
+                    ? 'Supabase Connected'
+                    : authMode === 'supabase_required'
+                    ? 'Fail-Closed'
+                    : 'Local Dev Mode'}
                 </Badge>
               }
             />
 
             <CardContent className="space-y-4">
+              {isProductionBlocked && (
+                <div
+                  role="alert"
+                  className="rounded-[10px] p-3.5 flex items-start gap-2.5 text-xs"
+                  style={{
+                    background: 'var(--status-danger-bg)',
+                    border: '1px solid var(--status-danger-border)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <ShieldAlert
+                    className="h-4 w-4 mt-0.5 flex-shrink-0"
+                    style={{ color: 'var(--status-danger)' }}
+                  />
+                  <div className="space-y-1">
+                    <p className="font-semibold" style={{ color: 'var(--status-danger)' }}>
+                      Fail-Closed Production Notice: Supabase Auth Required
+                    </p>
+                    <p className="leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                      EchoFrame is running in production without{' '}
+                      <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code> and{' '}
+                      <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code>. Local
+                      development accounts and demo previews are disabled in production.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {authMode === 'local_dev' && (
+                <div
+                  className="rounded-[10px] p-3 flex items-start gap-2.5 text-xs"
+                  style={{
+                    background: 'var(--status-warning-bg)',
+                    border: '1px solid var(--status-warning-border)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <AlertTriangle
+                    className="h-4 w-4 mt-0.5 flex-shrink-0"
+                    style={{ color: 'var(--status-warning)' }}
+                  />
+                  <div>
+                    <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      Local Development Mode — Not for Production:
+                    </span>{' '}
+                    Browser-local accounts and Demo Personal/Business previews are active for local
+                    testing.
+                  </div>
+                </div>
+              )}
+
               {!isLoading && user && (
                 <div
                   className="flex flex-col gap-3 rounded-[10px] p-3.5 sm:flex-row sm:items-center sm:justify-between"
@@ -167,11 +272,21 @@ export default function LoginPage() {
                       style={{ color: 'var(--status-success)' }}
                     />
                     <div className="min-w-0">
-                      <p className="text-xs font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
-                        Signed in as {user.name} ({user.role.replace('_', ' ')})
-                      </p>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="text-xs font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                          Signed in as {user.name} ({user.role.replace('_', ' ')})
+                        </p>
+                        <Badge variant={user.accountType === 'business' ? 'accent' : 'info'} size="sm">
+                          {user.accountType === 'business' ? 'Business' : 'Personal'}
+                        </Badge>
+                      </div>
                       <p className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
-                        {user.email} • {user.isDemo ? 'Demo Workspace' : user.authMode === 'supabase' ? 'Supabase Auth' : 'Local Dev Mode'}
+                        {user.email} •{' '}
+                        {user.isDemo
+                          ? 'Demo Workspace'
+                          : user.authMode === 'supabase'
+                          ? 'Supabase Auth'
+                          : 'Local Development Mode'}
                       </p>
                     </div>
                   </div>
@@ -198,12 +313,13 @@ export default function LoginPage() {
 
               <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
                 <Input
-                  label="Work Email"
+                  label="Email Address"
                   type="email"
                   name="email"
                   autoComplete="email"
                   required
-                  placeholder="organizer@event.org"
+                  disabled={isProductionBlocked}
+                  placeholder="you@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />
@@ -214,6 +330,7 @@ export default function LoginPage() {
                   name="password"
                   autoComplete="current-password"
                   required
+                  disabled={isProductionBlocked}
                   placeholder="Minimum 6 characters"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -239,22 +356,45 @@ export default function LoginPage() {
                     variant="primary"
                     size="lg"
                     fullWidth
+                    disabled={isProductionBlocked}
                     loading={submitting}
                     rightIcon={<ArrowRight className="h-4 w-4" />}
                   >
                     Sign In to Workspace
                   </Button>
 
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="lg"
-                    fullWidth
-                    onClick={handleDemoEntry}
-                    leftIcon={<Sparkles className="h-4 w-4" />}
-                  >
-                    Continue in Demo Workspace
-                  </Button>
+                  {showDemoEntries && (
+                    <div className="pt-1 space-y-2">
+                      <div
+                        className="text-[11px] font-medium text-center"
+                        style={{ color: 'var(--text-tertiary)' }}
+                      >
+                        Quick Non-Production Demo Previews
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="md"
+                          fullWidth
+                          onClick={() => handleDemoEntry('personal')}
+                          leftIcon={<PartyPopper className="h-4 w-4" />}
+                        >
+                          Demo Personal Host
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="md"
+                          fullWidth
+                          onClick={() => handleDemoEntry('business')}
+                          leftIcon={<Building2 className="h-4 w-4" />}
+                        >
+                          Demo Business Agency
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </form>
 
@@ -269,7 +409,7 @@ export default function LoginPage() {
                     className="font-semibold hover:underline"
                     style={{ color: 'var(--accent)' }}
                   >
-                    Create an organizer account
+                    Create Personal or Business account
                   </Link>
                 </span>
                 <Link
@@ -288,16 +428,24 @@ export default function LoginPage() {
         <div className="lg:col-span-5 space-y-4">
           <Card padding="md">
             <CardHeader
-              title={isSupabaseConfigured ? 'Supabase Production Auth' : 'Local Development Auth Mode'}
+              title={
+                authMode === 'supabase'
+                  ? 'Supabase Production Auth'
+                  : authMode === 'supabase_required'
+                  ? 'Supabase Auth Required'
+                  : 'Local Development Mode — Not for Production'
+              }
               subtitle={
-                isSupabaseConfigured
+                authMode === 'supabase'
                   ? 'Connected to your Supabase project for verified session & RLS isolation.'
+                  : authMode === 'supabase_required'
+                  ? 'Production deployment blocked until Supabase Auth keys are configured.'
                   : 'Running locally with browser-persisted accounts and workspace isolation.'
               }
               icon={<Database className="h-4 w-4" />}
             />
             <CardContent className="space-y-3 text-xs" style={{ color: 'var(--text-secondary)' }}>
-              {isSupabaseConfigured ? (
+              {authMode === 'supabase' ? (
                 <p className="leading-relaxed">
                   Your deployment has <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code> and{' '}
                   <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code> configured. User
@@ -306,10 +454,9 @@ export default function LoginPage() {
               ) : (
                 <>
                   <p className="leading-relaxed">
-                    Supabase environment variables are not set, so EchoFrame automatically runs in{' '}
-                    <strong style={{ color: 'var(--text-primary)' }}>Local Development Auth</strong>{' '}
-                    mode using <code className="font-mono">echoframe_local_users</code> and{' '}
-                    <code className="font-mono">echoframe_local_session</code>.
+                    {authMode === 'supabase_required'
+                      ? 'In production, EchoFrame enforces fail-closed authentication and refuses unverified local or demo sessions.'
+                      : 'Supabase environment variables are not set, so EchoFrame runs in Local Development Mode using browser-local credentials.'}
                   </p>
                   <div
                     className="rounded-[8px] p-3 space-y-1.5"
@@ -323,14 +470,13 @@ export default function LoginPage() {
                     </p>
                     <ol className="list-decimal list-inside space-y-1 text-[11px]">
                       <li>
-                        Add <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code> &amp;{' '}
-                        <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code> to{' '}
-                        <code className="font-mono">.env.local</code>.
+                        Configure <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code> &amp;{' '}
+                        <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code>.
                       </li>
                       <li>
-                        Apply <code className="font-mono">supabase/migrations/003_auth_rls_hardening.sql</code>.
+                        Apply <code className="font-mono">supabase/migrations/004_universal_event_platform.sql</code>.
                       </li>
-                      <li>Restart the Next.js server to activate Supabase Auth &amp; RLS.</li>
+                      <li>Restart or redeploy the server to activate Supabase Auth &amp; RLS.</li>
                     </ol>
                   </div>
                 </>
@@ -340,27 +486,27 @@ export default function LoginPage() {
 
           <Card padding="md">
             <CardHeader
-              title="Workspace & Public Access Model"
-              subtitle="How private organizer control and public attendee pages stay separated."
+              title="Personal vs Business Workspaces"
+              subtitle="Choose the workspace experience built for your event."
               icon={<ShieldCheck className="h-4 w-4" />}
             />
-            <CardContent className="space-y-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+            <CardContent className="space-y-2.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
               <div className="flex items-start gap-2">
-                <Badge variant="accent" size="sm">
-                  Demo
+                <Badge variant="info" size="sm">
+                  Personal
                 </Badge>
                 <p className="leading-relaxed">
-                  <strong>Demo Workspace</strong> (<code className="font-mono">demo-organizer</code>)
-                  grants instant access to seeded events like Think for Bharat 1.0.
+                  Warm Event Creation Studio, AI Hosting Without Speaking (Introvert Mode), and a
+                  simple Guest Portal for birthdays, weddings, and family gatherings.
                 </p>
               </div>
               <div className="flex items-start gap-2">
-                <Badge variant="success" size="sm">
-                  Private
+                <Badge variant="accent" size="sm">
+                  Business
                 </Badge>
                 <p className="leading-relaxed">
-                  Events you create are stamped with your <code className="font-mono">ownerId</code>{' '}
-                  and isolated from other accounts.
+                  Full agency workspace with Client CRM, Decoration Reference Boards, Vendor &amp;
+                  Budget tracking, and multi-hall Operations Control Tower.
                 </p>
               </div>
             </CardContent>
@@ -372,7 +518,7 @@ export default function LoginPage() {
         className="mx-auto w-full max-w-5xl text-center text-[11px]"
         style={{ color: 'var(--text-tertiary)' }}
       >
-        EchoFrame Event Operating System • Public attendee portals remain accessible at{' '}
+        EchoFrame Event Operating System • Public guest portals remain accessible at{' '}
         <code className="font-mono">/event/[id]</code>
       </footer>
     </div>

@@ -5,10 +5,11 @@ import {
   HostBehaviorSchema,
   HostPersonalitySchema,
   HostResponseLengthSchema,
+  IntrovertModeSchema,
 } from '@/lib/intelligence/schemas';
 import {
   buildRateLimitHeaders,
-  checkRateLimit,
+  checkRateLimitDistributed,
   createRateLimitResponse,
   getClientIp,
   sanitizeError,
@@ -36,6 +37,8 @@ const HostTurnRequestSchema = z.object({
   language: z.string().max(32).optional(),
   personality: HostPersonalitySchema.optional(),
   responseLength: HostResponseLengthSchema.optional(),
+  customInstructions: z.string().max(1000).optional(),
+  introvertMode: IntrovertModeSchema.optional(),
   apiKey: z.string().max(256).optional(),
 });
 
@@ -61,11 +64,30 @@ function sanitizeProjectForHost(project: Project | null | undefined): Project | 
     faqs: Array.isArray(project.faqs) ? project.faqs : undefined,
     sponsors: Array.isArray(project.sponsors) ? project.sponsors : undefined,
     policies: Array.isArray(project.policies) ? project.policies : undefined,
+    introvertMode: project.introvertMode,
+    hostCustomInstructions: project.hostCustomInstructions,
+    hostPersonality: project.hostPersonality,
+    personalPlan: project.personalPlan
+      ? {
+          category: project.personalPlan.category,
+          title: project.personalPlan.title,
+          theme: project.personalPlan.theme,
+          welcomeMessage: project.personalPlan.welcomeMessage,
+          timelineSuggestions: project.personalPlan.timelineSuggestions,
+          guestEngagementActivities: project.personalPlan.guestEngagementActivities,
+          gamesAndEntertainment: project.personalPlan.gamesAndEntertainment,
+          foodCatering: project.personalPlan.foodCatering,
+          isSuggestedOnly: true,
+        }
+      : undefined,
     // Strictly strip private & operational fields
     volunteers: undefined,
     vendors: undefined,
     attendees: undefined,
     guests: undefined,
+    budgetItems: undefined,
+    decorationItems: undefined,
+    clientId: undefined,
     speakers: Array.isArray(project.speakers)
       ? project.speakers.map((s) => ({
           ...s,
@@ -82,7 +104,7 @@ export async function POST(req: Request) {
   let overrideApiKey: string | undefined;
 
   try {
-    const rl = checkRateLimit(
+    const rl = await checkRateLimitDistributed(
       `intel-host-turn:${getClientIp(req)}`,
       HOST_TURN_RATE_LIMIT,
       HOST_TURN_RATE_WINDOW_MS
@@ -110,9 +132,11 @@ export async function POST(req: Request) {
       language,
       personality,
       responseLength,
+      customInstructions,
+      introvertMode,
       apiKey,
     } = parsed.data;
-    overrideApiKey = apiKey;
+    overrideApiKey = process.env.NODE_ENV === 'production' ? undefined : apiKey;
 
     const safeProject = sanitizeProjectForHost(project as unknown as Project | null);
 
@@ -142,6 +166,8 @@ export async function POST(req: Request) {
       language,
       personality,
       responseLength,
+      customInstructions,
+      introvertMode,
       apiKey: overrideApiKey,
     });
 

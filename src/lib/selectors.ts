@@ -2,6 +2,7 @@ import {
   AgendaItem,
   Agent,
   Announcement,
+  ClientProfile,
   EchoFrameTab,
   EventAutopilotBriefing,
   EventConflict,
@@ -828,4 +829,138 @@ export function evaluateHostLaunchChecklist(params: {
           : undefined,
     },
   ];
+}
+
+export interface BudgetSummary {
+  estimatedTotal: number;
+  quotedTotal: number;
+  actualExpenditure: number;
+  advancePaid: number;
+  outstandingPayments: number;
+  remainingBudget: number;
+  totalBudgetCap: number;
+  itemCount: number;
+}
+
+export function computeBudgetSummary(project: Project | null | undefined): BudgetSummary {
+  const budgetItems = project?.budgetItems || [];
+  const vendors = project?.vendors || [];
+  const linkedVendorIds = new Set(
+    budgetItems.map((item) => item.vendorId).filter((id): id is string => Boolean(id))
+  );
+
+  const estimatedTotal = budgetItems.reduce((sum, item) => sum + (item.estimatedCost || 0), 0);
+  const budgetQuotedTotal = budgetItems.reduce(
+    (sum, item) => sum + (item.quotedAmount ?? 0),
+    0
+  );
+  const unlinkedVendorQuotes = vendors
+    .filter((vendor) => !linkedVendorIds.has(vendor.id) && typeof vendor.quotationAmount === 'number')
+    .reduce((sum, vendor) => sum + (vendor.quotationAmount || 0), 0);
+
+  const quotedTotal = budgetQuotedTotal + unlinkedVendorQuotes;
+  const actualExpenditure = budgetItems.reduce((sum, item) => sum + (item.actualCost ?? 0), 0);
+  const advancePaid = budgetItems.reduce((sum, item) => sum + (item.advancePaid ?? 0), 0);
+
+  const outstandingPayments = budgetItems.reduce((sum, item) => {
+    if (item.paymentStatus === 'paid') return sum;
+    const committed = item.actualCost ?? item.quotedAmount ?? item.estimatedCost ?? 0;
+    const paid = item.advancePaid ?? 0;
+    return sum + Math.max(0, committed - paid);
+  }, 0);
+
+  const planCap = project?.personalPlan?.estimatedBudget;
+  const totalBudgetCap =
+    typeof planCap === 'number' && planCap > 0 ? planCap : estimatedTotal;
+  const remainingBudget = totalBudgetCap - actualExpenditure;
+
+  return {
+    estimatedTotal,
+    quotedTotal,
+    actualExpenditure,
+    advancePaid,
+    outstandingPayments,
+    remainingBudget,
+    totalBudgetCap,
+    itemCount: budgetItems.length,
+  };
+}
+
+export interface BusinessMetricsSummary {
+  totalEvents: number;
+  activeEvents: number;
+  completedEvents: number;
+  personalEventsCount: number;
+  businessEventsCount: number;
+  totalClients: number;
+  totalVendors: number;
+  totalBudgetEstimated: number;
+  totalBudgetQuoted: number;
+  totalActualSpent: number;
+  totalOutstandingPayments: number;
+  totalTasks: number;
+  completedTasks: number;
+  openIncidentsCount: number;
+  averageEventHealthScore: number;
+}
+
+export function computeBusinessMetrics(
+  projects: Project[],
+  clients: ClientProfile[],
+  tasks: Task[],
+  incidents: Incident[]
+): BusinessMetricsSummary {
+  const activeEvents = projects.filter((p) => {
+    const status = deriveEventLifecycleStatus(p);
+    return status === 'Live' || status === 'Preparing' || status === 'Upcoming';
+  }).length;
+  const completedEvents = projects.filter(
+    (p) => deriveEventLifecycleStatus(p) === 'Completed'
+  ).length;
+  const personalEventsCount = projects.filter(
+    (p) => (p.accountScope || 'personal') === 'personal'
+  ).length;
+  const businessEventsCount = projects.filter(
+    (p) => p.accountScope === 'business'
+  ).length;
+
+  const totalVendors = projects.reduce((sum, p) => sum + (p.vendors?.length || 0), 0);
+
+  let totalBudgetEstimated = 0;
+  let totalBudgetQuoted = 0;
+  let totalActualSpent = 0;
+  let totalOutstandingPayments = 0;
+  let healthSum = 0;
+
+  for (const project of projects) {
+    const budget = computeBudgetSummary(project);
+    totalBudgetEstimated += budget.estimatedTotal;
+    totalBudgetQuoted += budget.quotedTotal;
+    totalActualSpent += budget.actualExpenditure;
+    totalOutstandingPayments += budget.outstandingPayments;
+    healthSum += computeEventHealth(project, tasks, incidents, []).score;
+  }
+
+  const completedTasks = tasks.filter((t) => t.status === 'completed').length;
+  const openIncidentsCount = getOpenIncidents(incidents).length;
+  const averageEventHealthScore =
+    projects.length > 0 ? Math.round(healthSum / projects.length) : 100;
+
+  return {
+    totalEvents: projects.length,
+    activeEvents,
+    completedEvents,
+    personalEventsCount,
+    businessEventsCount,
+    totalClients: clients.length,
+    totalVendors,
+    totalBudgetEstimated,
+    totalBudgetQuoted,
+    totalActualSpent,
+    totalOutstandingPayments,
+    totalTasks: tasks.length,
+    completedTasks,
+    openIncidentsCount,
+    averageEventHealthScore,
+  };
 }

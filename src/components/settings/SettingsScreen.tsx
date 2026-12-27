@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useEchoFrame } from '@/lib/store';
+import { useOptionalAuth } from '@/lib/auth';
 import { isDemoProject } from '@/lib/selectors';
 import { ThemeMode, useTheme } from '@/lib/theme';
 import { IndicLanguageCode } from '@/lib/types';
@@ -22,11 +23,15 @@ import {
 } from '@/components/ui';
 import {
   AlertCircle,
+  ArrowUpRight,
   Bot,
+  Briefcase,
+  Building2,
   Check,
   CheckCircle2,
   Copy,
   Database,
+  Home,
   Monitor,
   Moon,
   Palette,
@@ -69,6 +74,7 @@ function maskKey(val?: string | null): string {
 }
 
 export function SettingsScreen() {
+  const auth = useOptionalAuth();
   const {
     projects,
     agents,
@@ -80,6 +86,12 @@ export function SettingsScreen() {
   } = useEchoFrame();
   const { theme, resolvedTheme, setTheme } = useTheme();
   const { toast } = useToast();
+
+  // Workspace & Account Type upgrade state
+  const [orgNameInput, setOrgNameInput] = useState(
+    auth?.user?.organizationName || ''
+  );
+  const [isUpgradingWorkspace, setIsUpgradingWorkspace] = useState(false);
 
   const [activeTab, setActiveTab] = useState<
     'general' | 'appearance' | 'sarvam' | 'database' | 'agents'
@@ -118,6 +130,30 @@ export function SettingsScreen() {
     () => projects.some((p) => isDemoProject(p)),
     [projects]
   );
+
+  const handleUpgradeWorkspace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!auth?.upgradeToBusinessWorkspace) return;
+    setIsUpgradingWorkspace(true);
+    try {
+      const res = await auth.upgradeToBusinessWorkspace(orgNameInput);
+      if (res.success) {
+        toast({
+          title: 'Business Workspace Activated',
+          description: res.message || 'Clients, Decorations, Budgets, and Agency Operations unlocked.',
+          variant: 'success',
+        });
+      } else {
+        toast({
+          title: 'Upgrade failed',
+          description: res.error || 'Please enter a valid agency or organization name.',
+          variant: 'danger',
+        });
+      }
+    } finally {
+      setIsUpgradingWorkspace(false);
+    }
+  };
 
   const handleSaveGeneralDefaults = () => {
     saveSarvamSettings({
@@ -322,6 +358,135 @@ export function SettingsScreen() {
 
       {/* TAB 1: GENERAL */}
       <TabPanel id="general" activeValue={activeTab} className="space-y-5">
+        {/* Workspace & Account Type Section */}
+        {auth?.user && (
+          <Card padding="md">
+            <CardHeader
+              title="Workspace &amp; Account Type"
+              subtitle="Switch between Personal Home Events and Business Event Agency workspaces, or upgrade to Business mode."
+              icon={
+                auth.user.accountType === 'business' ? (
+                  <Building2 className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+                ) : (
+                  <Home className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+                )
+              }
+              action={
+                <Badge
+                  variant={auth.user.accountType === 'business' ? 'accent' : 'info'}
+                  size="sm"
+                  dot
+                >
+                  {auth.user.accountType === 'business' ? 'Business Workspace' : 'Personal Workspace'}
+                </Badge>
+              }
+            />
+            <CardContent className="space-y-4">
+              <div
+                className="rounded-[10px] p-3.5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs"
+                style={{
+                  background: 'var(--bg-surface-0)',
+                  border: '1px solid var(--border-subtle)',
+                }}
+              >
+                <div>
+                  <div style={{ color: 'var(--text-tertiary)' }}>Account Mode</div>
+                  <div className="font-semibold mt-0.5 capitalize" style={{ color: 'var(--text-primary)' }}>
+                    {auth.user.accountType}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--text-tertiary)' }}>Organization / Agency</div>
+                  <div className="font-semibold mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                    {auth.user.organizationName || 'Personal Account'}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--text-tertiary)' }}>Workspace Role</div>
+                  <div className="font-semibold mt-0.5 capitalize" style={{ color: 'var(--text-primary)' }}>
+                    {auth.user.role.replace('_', ' ')}
+                  </div>
+                </div>
+              </div>
+
+              {auth.user.workspaces.length > 1 && (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    Active Workspace Switcher ({auth.user.workspaces.length} workspaces available)
+                  </div>
+                  <Select
+                    aria-label="Switch active workspace"
+                    value={auth.user.workspaceId}
+                    onChange={(e) => {
+                      auth.switchWorkspace(e.target.value);
+                      toast({
+                        title: 'Workspace switched',
+                        description: 'Navigation and dashboard adapted to the selected workspace.',
+                        variant: 'info',
+                      });
+                    }}
+                    containerClassName="sm:w-72"
+                  >
+                    {auth.user.workspaces.map((ws) => (
+                      <option key={ws.id} value={ws.id}>
+                        {ws.name} ({ws.accountType === 'business' ? 'Business' : 'Personal'})
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              )}
+
+              {auth.user.accountType === 'personal' ? (
+                <form
+                  onSubmit={(e) => void handleUpgradeWorkspace(e)}
+                  className="rounded-[10px] p-3.5 space-y-3"
+                  style={{
+                    background: 'var(--accent-subtle)',
+                    border: '1px solid var(--accent-border)',
+                  }}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <Briefcase className="h-4 w-4 mt-0.5 flex-shrink-0" style={{ color: 'var(--accent)' }} />
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        Need Client Management, Decoration Planning, Vendor Contracts &amp; Budgets?
+                      </div>
+                      <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                        Upgrade to a Business Workspace while keeping your existing Personal workspace available to switch back anytime.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2.5">
+                    <Input
+                      label="Agency / Organization Name"
+                      required
+                      value={orgNameInput}
+                      onChange={(e) => setOrgNameInput(e.target.value)}
+                      placeholder="e.g. Utsav Events & Productions"
+                      containerClassName="flex-1"
+                    />
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      size="sm"
+                      loading={isUpgradingWorkspace}
+                      rightIcon={<ArrowUpRight className="h-3.5 w-3.5" />}
+                    >
+                      Upgrade to Business Workspace
+                    </Button>
+                  </div>
+                </form>
+              ) : (
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    Full Business Agency capabilities active (Clients, Decorations, Budgets, Operations, Vendors).
+                  </span>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
+
         {hasDemoWorkspace && (
           <Card padding="md">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

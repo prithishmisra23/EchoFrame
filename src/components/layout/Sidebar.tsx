@@ -16,12 +16,15 @@ import { Badge, BadgeVariant, Drawer, Select } from '@/components/ui';
 import {
   Activity,
   Briefcase,
+  Building2,
   CalendarRange,
   Clock,
+  Home,
   LayoutDashboard,
   LogOut,
   MessageSquare,
   Mic2,
+  Palette,
   PanelLeft,
   PanelLeftClose,
   Plug,
@@ -30,6 +33,7 @@ import {
   Settings,
   Sparkles,
   Users,
+  Wallet,
 } from 'lucide-react';
 
 export interface SidebarProps {
@@ -81,6 +85,7 @@ export function Sidebar({
     activeTab,
     setActiveTab,
     tasks,
+    clients,
     getVisibleProjectsForUser,
     selectedProjectId,
     setSelectedProjectId,
@@ -91,6 +96,9 @@ export function Sidebar({
     qaQuestions,
     sarvamSettings,
   } = useEchoFrame();
+
+  const accountType = auth?.user?.accountType ?? 'personal';
+  const workspaces = auth?.user?.workspaces || [];
 
   const visibleProjects = useMemo(
     () => getVisibleProjectsForUser(auth?.user?.id),
@@ -121,90 +129,162 @@ export function Sidebar({
 
   const attendeeCount = activeProject?.attendees?.length || 0;
 
-  const navGroups: NavGroupConfig[] = [
-    {
-      title: 'Workspace',
-      items: [
-        {
-          id: 'overview',
-          label: 'Overview',
-          icon: LayoutDashboard,
-        },
-        {
-          id: 'events',
-          label: 'Events',
-          icon: CalendarRange,
-          badge: visibleProjects.length,
-          badgeVariant: 'neutral',
-        },
-        {
-          id: 'operations',
-          label: 'Operations',
-          icon: Activity,
-          badge: opsBadgeCount > 0 ? opsBadgeCount : undefined,
-          badgeVariant: openIncidentsCount > 0 ? 'warning' : 'accent',
-        },
-        {
-          id: 'schedule',
-          label: 'Schedule & Halls',
-          icon: Clock,
-          badge: conflicts.length > 0 ? conflicts.length : undefined,
-          badgeVariant: conflicts.length > 0 ? 'danger' : 'neutral',
-        },
-        {
-          id: 'attendees',
-          label: 'Attendees',
-          icon: Users,
-          badge: attendeeCount > 0 ? attendeeCount : undefined,
-          badgeVariant: 'neutral',
-        },
-        {
-          id: 'team-vendors',
-          label: 'Team & Vendors',
-          icon: Briefcase,
-        },
-      ],
-    },
-    {
-      title: 'Event Experience',
-      items: [
-        {
-          id: 'stage-host',
-          label: 'Stage & Announcements',
-          icon: Radio,
-          badge: draftAnnouncementsCount > 0 ? draftAnnouncementsCount : undefined,
-          badgeVariant: 'info',
-        },
-        {
-          id: 'voice-inbox',
-          label: 'Voice Inbox',
-          icon: Mic2,
-        },
-        {
-          id: 'audience-qa',
-          label: 'Audience Q&A',
-          icon: MessageSquare,
-          badge: pendingQaCount > 0 ? pendingQaCount : undefined,
-          badgeVariant: 'accent',
-        },
-      ],
-    },
-    {
-      title: 'Configuration',
-      items: [
-        {
-          id: 'integrations',
-          label: 'Integrations',
-          icon: Plug,
-        },
-        {
-          id: 'settings',
-          label: 'Settings',
-          icon: Settings,
-        },
-      ],
-    },
-  ];
+  const navGroups: NavGroupConfig[] =
+    accountType === 'personal'
+      ? [
+          {
+            title: 'My Event',
+            items: [
+              {
+                id: 'overview',
+                label: 'Overview',
+                icon: LayoutDashboard,
+              },
+              {
+                id: 'personal-studio',
+                label: 'Personal Event Studio',
+                icon: Sparkles,
+              },
+              {
+                id: 'schedule',
+                label: 'Schedule & Halls',
+                icon: Clock,
+                badge: conflicts.length > 0 ? conflicts.length : undefined,
+                badgeVariant: conflicts.length > 0 ? 'danger' : 'neutral',
+              },
+              {
+                id: 'stage-host',
+                label: 'AI Host',
+                icon: Radio,
+                badge: draftAnnouncementsCount > 0 ? draftAnnouncementsCount : undefined,
+                badgeVariant: 'info',
+              },
+              {
+                id: 'attendees',
+                label: 'Guest Portal',
+                icon: Users,
+                badge: attendeeCount > 0 ? attendeeCount : undefined,
+                badgeVariant: 'neutral',
+              },
+              {
+                id: 'audience-qa',
+                label: 'Audience Q&A',
+                icon: MessageSquare,
+                badge: pendingQaCount > 0 ? pendingQaCount : undefined,
+                badgeVariant: 'accent',
+              },
+              {
+                id: 'voice-inbox',
+                label: 'Voice Command',
+                icon: Mic2,
+              },
+            ],
+          },
+          {
+            title: 'Account',
+            items: [
+              {
+                id: 'settings',
+                label: 'Settings',
+                icon: Settings,
+              },
+            ],
+          },
+        ]
+      : [
+          {
+            title: 'Agency Workspace',
+            items: [
+              {
+                id: 'overview',
+                label: 'Overview',
+                icon: LayoutDashboard,
+              },
+              {
+                id: 'events',
+                label: 'Events',
+                icon: CalendarRange,
+                badge: visibleProjects.length,
+                badgeVariant: 'neutral',
+              },
+              {
+                id: 'clients',
+                label: 'Clients',
+                icon: Building2,
+                badge: clients.length > 0 ? clients.length : undefined,
+                badgeVariant: 'neutral',
+              },
+              {
+                id: 'operations',
+                label: 'Operations',
+                icon: Activity,
+                badge: opsBadgeCount > 0 ? opsBadgeCount : undefined,
+                badgeVariant: openIncidentsCount > 0 ? 'warning' : 'accent',
+              },
+              {
+                id: 'schedule',
+                label: 'Schedule & Halls',
+                icon: Clock,
+                badge: conflicts.length > 0 ? conflicts.length : undefined,
+                badgeVariant: conflicts.length > 0 ? 'danger' : 'neutral',
+              },
+              {
+                id: 'decorations',
+                label: 'Decorations',
+                icon: Palette,
+              },
+              {
+                id: 'team-vendors',
+                label: 'Team & Vendors',
+                icon: Briefcase,
+              },
+              {
+                id: 'budget',
+                label: 'Budgets',
+                icon: Wallet,
+              },
+            ],
+          },
+          {
+            title: 'Event Experience',
+            items: [
+              {
+                id: 'stage-host',
+                label: 'Stage & Announcements',
+                icon: Radio,
+                badge: draftAnnouncementsCount > 0 ? draftAnnouncementsCount : undefined,
+                badgeVariant: 'info',
+              },
+              {
+                id: 'voice-inbox',
+                label: 'Voice Inbox',
+                icon: Mic2,
+              },
+              {
+                id: 'audience-qa',
+                label: 'Audience Q&A',
+                icon: MessageSquare,
+                badge: pendingQaCount > 0 ? pendingQaCount : undefined,
+                badgeVariant: 'accent',
+              },
+            ],
+          },
+          {
+            title: 'Configuration',
+            items: [
+              {
+                id: 'integrations',
+                label: 'Integrations',
+                icon: Plug,
+              },
+              {
+                id: 'settings',
+                label: 'Settings',
+                icon: Settings,
+              },
+            ],
+          },
+        ];
 
   const handleSelectNav = (tab: EchoFrameTab) => {
     setActiveTab(tab);
@@ -245,7 +325,9 @@ export function Sidebar({
                   EchoFrame
                 </div>
                 <div className="text-[11px] truncate" style={{ color: 'var(--text-tertiary)' }}>
-                  Event Operations OS
+                  {accountType === 'business'
+                    ? auth?.user?.organizationName || 'Agency Workspace'
+                    : 'Personal Event Studio'}
                 </div>
               </div>
             </button>
@@ -268,6 +350,56 @@ export function Sidebar({
             </button>
           )}
         </div>
+
+        {/* Workspace Mode & Switcher */}
+        {!collapsed && auth?.user && (
+          <div
+            className="rounded-[10px] p-2.5 space-y-2"
+            style={{
+              background: 'var(--bg-surface-1)',
+              border: '1px solid var(--border-default)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span
+                className="text-[10px] font-semibold uppercase tracking-wider inline-flex items-center gap-1"
+                style={{ color: 'var(--text-tertiary)' }}
+              >
+                {accountType === 'business' ? (
+                  <Building2 className="h-3 w-3" aria-hidden="true" />
+                ) : (
+                  <Home className="h-3 w-3" aria-hidden="true" />
+                )}
+                <span>Workspace</span>
+              </span>
+              <Badge variant={accountType === 'business' ? 'accent' : 'info'} size="sm">
+                {accountType === 'business' ? 'Business' : 'Personal'}
+              </Badge>
+            </div>
+
+            {workspaces.length > 1 ? (
+              <Select
+                value={auth.user.workspaceId}
+                onChange={(e) => {
+                  auth.switchWorkspace(e.target.value);
+                  onCloseMobile?.();
+                }}
+                aria-label="Switch workspace"
+                className="h-8 text-xs font-medium"
+              >
+                {workspaces.map((ws) => (
+                  <option key={ws.id} value={ws.id}>
+                    {ws.name} ({ws.accountType === 'business' ? 'Business' : 'Personal'})
+                  </option>
+                ))}
+              </Select>
+            ) : (
+              <div className="text-xs font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                {auth.user.organizationName || `${auth.user.name}'s Events`}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Active Event Selector & Workspace Identity */}
         {!collapsed && activeProject && (
@@ -419,18 +551,36 @@ export function Sidebar({
       >
         <button
           type="button"
-          onClick={() => handleSelectNav('operator')}
-          title={collapsed ? 'AI Event Operator' : undefined}
-          aria-label="Open AI Event Operator"
+          onClick={() =>
+            handleSelectNav(accountType === 'personal' ? 'personal-studio' : 'operator')
+          }
+          title={
+            collapsed
+              ? accountType === 'personal'
+                ? 'Personal Event Studio'
+                : 'AI Event Operator'
+              : undefined
+          }
+          aria-label={
+            accountType === 'personal' ? 'Open Personal Event Studio' : 'Open AI Event Operator'
+          }
           className={[
             'w-full flex items-center rounded-[8px] transition-default cursor-pointer',
             collapsed ? 'justify-center px-2 py-2' : 'justify-between px-2.5 py-2',
           ].join(' ')}
           style={{
-            background: activeTab === 'operator' ? 'var(--accent-subtle)' : 'var(--bg-surface-1)',
-            color: activeTab === 'operator' ? 'var(--accent)' : 'var(--text-primary)',
+            background:
+              activeTab === (accountType === 'personal' ? 'personal-studio' : 'operator')
+                ? 'var(--accent-subtle)'
+                : 'var(--bg-surface-1)',
+            color:
+              activeTab === (accountType === 'personal' ? 'personal-studio' : 'operator')
+                ? 'var(--accent)'
+                : 'var(--text-primary)',
             border: `1px solid ${
-              activeTab === 'operator' ? 'var(--accent-border)' : 'var(--border-default)'
+              activeTab === (accountType === 'personal' ? 'personal-studio' : 'operator')
+                ? 'var(--accent-border)'
+                : 'var(--border-default)'
             }`,
           }}
         >
@@ -441,7 +591,9 @@ export function Sidebar({
               aria-hidden="true"
             />
             {!collapsed && (
-              <span className="text-xs font-semibold truncate">AI Event Operator</span>
+              <span className="text-xs font-semibold truncate">
+                {accountType === 'personal' ? 'Personal Event Studio' : 'AI Event Operator'}
+              </span>
             )}
           </span>
         </button>

@@ -7,6 +7,7 @@ import {
   Announcement,
   QaQuestion,
   OperationalProposal,
+  ClientProfile,
 } from './types';
 
 export const INITIAL_AGENTS: Agent[] = [
@@ -354,8 +355,24 @@ export const INITIAL_PROJECTS: Project[] = [
   {
     id: 'proj-bharat-2026',
     ownerId: 'demo-workspace',
+    workspaceId: 'demo-workspace',
+    accountScope: 'business',
+    eventCategory: 'corporate_event',
     isDemo: true,
     publicSlug: 'think-for-bharat-1',
+    publicConfig: {
+      publicEnabled: true,
+      showSchedule: true,
+      showSpeakers: true,
+      showVenue: true,
+      showWifi: true,
+      showAnnouncements: true,
+      showQa: true,
+      showAssistant: true,
+      showDecorationsPreview: false,
+      showSponsors: true,
+      showPolicies: true,
+    },
     type: 'event',
     title: 'Think for Bharat 1.0',
     description:
@@ -1002,8 +1019,24 @@ export const INITIAL_PROJECTS: Project[] = [
   {
     id: 'proj-summit-2026',
     ownerId: 'demo-workspace',
+    workspaceId: 'demo-workspace',
+    accountScope: 'business',
+    eventCategory: 'corporate_event',
     isDemo: true,
     publicSlug: 'global-ai-summit-2026',
+    publicConfig: {
+      publicEnabled: true,
+      showSchedule: true,
+      showSpeakers: true,
+      showVenue: true,
+      showWifi: false,
+      showAnnouncements: true,
+      showQa: true,
+      showAssistant: true,
+      showDecorationsPreview: false,
+      showSponsors: true,
+      showPolicies: true,
+    },
     type: 'event',
     title: 'Global AI & Autonomous Agents Summit 2026',
     description: 'Premier international 3-day symposium bringing together 1,200 researchers, founders, and voice AI engineers.',
@@ -1132,6 +1165,8 @@ export const INITIAL_PROJECTS: Project[] = [
   {
     id: 'proj-podcast-voicetech',
     ownerId: 'demo-workspace',
+    workspaceId: 'demo-workspace',
+    accountScope: 'business',
     isDemo: true,
     publicSlug: 'synthetic-frontier-podcast',
     type: 'podcast',
@@ -1177,6 +1212,8 @@ export const INITIAL_PROJECTS: Project[] = [
   {
     id: 'proj-decentral-2026',
     ownerId: 'demo-workspace',
+    workspaceId: 'demo-workspace',
+    accountScope: 'business',
     isDemo: true,
     publicSlug: 'decentralized-systems-forum-2026',
     type: 'event',
@@ -1851,5 +1888,21 @@ export const INITIAL_ACTIVITY_LOGS: ActivityLogItem[] = [
     type: 'call_completed',
     message: 'Completed voice check-in briefing with Dr. Evelyn Vasquez. Keynote slides verified in 16:9 4K.',
     details: 'Execution id: exec_983192 • Duration: 2m 14s',
+  },
+];
+
+export const INITIAL_CLIENTS: ClientProfile[] = [
+  {
+    id: 'cli-bharat-foundation',
+    workspaceId: 'demo-workspace',
+    ownerId: 'demo-workspace',
+    name: 'Ananya Deshmukh',
+    company: 'Bharat Digital Public Goods Foundation',
+    email: 'ananya@bharatdpg.org',
+    phone: '+91 98100 11223',
+    eventCount: 2,
+    notes: 'Enterprise & national summit client. Prefers multilingual Indic stage hosting.',
+    tags: ['Enterprise', 'Summit', 'DPI'],
+    createdAt: '2026-01-15T09:00:00.000Z',
   },
 ];

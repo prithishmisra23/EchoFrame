@@ -17,7 +17,10 @@ import type {
   HostResponseLength,
   Incident,
   IndicLanguageCode,
+  IntrovertModeConfig,
   OperationalProposal,
+  PersonalEventCategory,
+  PersonalEventPlan,
   Project,
   QaQuestion,
   Task,
@@ -32,6 +35,8 @@ import {
   AudienceAssistantSchema,
   HostTurnResponse,
   HostTurnResponseSchema,
+  PersonalEventExtraction,
+  PersonalEventExtractionSchema,
   QaClassificationResult,
   QaClassificationSchema,
   StructuredCommand,
@@ -720,6 +725,18 @@ function buildPublicEventContext(project: Project | null | undefined, announceme
     policies: project.policies || [],
     faqs: project.faqs || [],
     approvedAnnouncements,
+    personalEventPublic: project.personalPlan
+      ? {
+          title: project.personalPlan.title,
+          category: project.personalPlan.category,
+          theme: project.personalPlan.theme,
+          welcomeMessage: project.personalPlan.welcomeMessage,
+          timelineSuggestions: project.personalPlan.timelineSuggestions,
+          guestEngagementActivities: project.personalPlan.guestEngagementActivities,
+          gamesAndEntertainment: project.personalPlan.gamesAndEntertainment,
+          foodCatering: project.personalPlan.foodCatering,
+        }
+      : undefined,
   };
 }
 
@@ -1527,10 +1544,21 @@ export interface StageHostTurnInput {
   language?: string;
   personality?: HostPersonality;
   responseLength?: HostResponseLength;
+  customInstructions?: string;
+  introvertMode?: IntrovertModeConfig;
   apiKey?: string;
 }
 
 type PublicEventContext = NonNullable<ReturnType<typeof buildPublicEventContext>>;
+
+function isQuietOrMinimalHost(
+  personality: HostPersonality,
+  introvertMode?: IntrovertModeConfig
+): boolean {
+  if (personality === 'minimal_speaking') return true;
+  if (!introvertMode?.enabled) return false;
+  return introvertMode.quietMode || introvertMode.speakingFrequency === 'minimal';
+}
 
 function isHinglishText(text: string): boolean {
   return /\b(kya|kab|kahan|kaun|batao|bataiye|samay|shuru|agla|pichla|phir\s*se|dobara|abhi|yahan|wahan|khana|namaste|shukriya|dhanyawad|kripaya|hai|hain|kaise|kitne|baje|aaj|kal|kaunsa|kaunsi|chalu|khatam|boliye|suno)\b/i.test(
@@ -1611,27 +1639,56 @@ function applyPersonalityAndLength(
     language: string;
     isHinglish: boolean;
     behavior: HostBehaviorType;
+    introvertMode?: IntrovertModeConfig;
   }
 ): string {
   const cleaned = coreText.replace(/\s+/g, ' ').trim();
   if (!cleaned) return cleaned;
 
-  const { personality, responseLength, language, isHinglish, behavior } = opts;
+  const { personality, responseLength, language, isHinglish, behavior, introvertMode } = opts;
+  const quietMinimal = isQuietOrMinimalHost(personality, introvertMode);
 
   let styled = cleaned;
-  if (personality === 'energetic_mc' && behavior !== 'safety') {
+
+  if (quietMinimal) {
+    const sentences = cleaned.split(/(?<=[.!?।])\s+/).filter(Boolean);
+    const maxSentences = introvertMode?.quietMode ? 1 : 2;
+    styled = sentences.slice(0, maxSentences).join(' ').replace(/!+/g, '.');
+    return styled;
+  }
+
+  if (
+    (personality === 'energetic_mc' || personality === 'energetic_entertaining') &&
+    behavior !== 'safety'
+  ) {
     if (language === 'hi-IN' && !isHinglish) {
       styled = `ज़ोरदार स्वागत है! ${cleaned}`;
     } else if (isHinglish) {
       styled = `Doston, josh ke saath suniye! ${cleaned}`;
     } else if (language === 'ta-IN') {
       styled = `உற்சாகமான வணக்கம்! ${cleaned}`;
-    } else if (!/^(welcome|good|hello|greetings|attention|let's)/i.test(cleaned)) {
-      styled = `Here we go! ${cleaned}`;
+    } else if (!/^(welcome|good|hello|greetings|attention|let's|here we go|happy)/i.test(cleaned)) {
+      styled = personality === 'energetic_entertaining' ? `Let’s keep the celebration going! ${cleaned}` : `Here we go! ${cleaned}`;
     }
-  } else if (personality === 'warm_conversational' && behavior === 'conversational') {
-    if (language === 'hi-IN' && !isHinglish && !cleaned.startsWith('नमस्ते')) {
-      styled = cleaned;
+  } else if (personality === 'traditional_indian' && behavior !== 'safety') {
+    if (language === 'hi-IN' && !isHinglish && !cleaned.startsWith('नमस्कार') && !cleaned.startsWith('नमस्ते')) {
+      styled = `नमस्कार एवं सादर अभिनंदन। ${cleaned}`;
+    } else if (isHinglish && !/^(namaste|namaskar|aap sabhi)/i.test(cleaned)) {
+      styled = `Namaste aur dil se swagat hai. ${cleaned}`;
+    } else if (language === 'ta-IN' && !cleaned.startsWith('வணக்கம்')) {
+      styled = `அன்பான வணக்கம்! ${cleaned}`;
+    } else if (language === 'en-IN' && !/^(namaste|vanakkam|warmest greetings|welcome)/i.test(cleaned)) {
+      styled = `Namaste and warm greetings! ${cleaned}`;
+    }
+  } else if (personality === 'elegant_formal' && behavior !== 'safety') {
+    if (language === 'en-IN' && !/^(good|welcome|ladies|dear|it is)/i.test(cleaned)) {
+      styled = `Ladies and gentlemen, ${cleaned.charAt(0).toLowerCase()}${cleaned.slice(1)}`;
+    }
+  } else if (personality === 'friendly_casual' && behavior !== 'safety') {
+    if (language === 'en-IN' && !/^(hey|hi|welcome|good|hello)/i.test(cleaned)) {
+      styled = `Hey everyone! ${cleaned}`;
+    } else if (isHinglish && !/^(hey|hi|doston|namaste)/i.test(cleaned)) {
+      styled = `Hey friends! ${cleaned}`;
     }
   }
 
@@ -1643,6 +1700,35 @@ function applyPersonalityAndLength(
   }
 
   return styled;
+}
+
+function findRepeatedUserQuestionAnswer(
+  transcript: string,
+  history: HostConversationTurn[]
+): string | null {
+  const qTokens = tokenizeQa(transcript);
+  if (qTokens.size < 2 || history.length < 2) return null;
+
+  for (let i = history.length - 1; i >= 0; i--) {
+    const turn = history[i];
+    if (turn.role !== 'user') continue;
+    const prevTokens = tokenizeQa(turn.text);
+    if (prevTokens.size < 2) continue;
+    let inter = 0;
+    for (const t of qTokens) {
+      if (prevTokens.has(t)) inter += 1;
+    }
+    const union = new Set([...qTokens, ...prevTokens]).size;
+    const sim = union > 0 ? inter / union : 0;
+    if (sim >= 0.65) {
+      for (let j = i + 1; j < history.length; j++) {
+        if (history[j].role === 'host' && history[j].text.trim()) {
+          return history[j].text.trim();
+        }
+      }
+    }
+  }
+  return null;
 }
 
 function findHistoryReferencedEntities(
@@ -1681,8 +1767,12 @@ function runStageHostTurnDeterministically(
   isHinglish: boolean,
   behavior: HostBehaviorType
 ): HostTurnResponse {
-  const personality: HostPersonality = input.personality || 'warm_conversational';
+  const personality: HostPersonality =
+    input.personality || input.project?.hostPersonality || 'warm_conversational';
   const responseLength: HostResponseLength = input.responseLength || 'medium';
+  const introvertMode = input.introvertMode || input.project?.introvertMode;
+  const quietMinimal = isQuietOrMinimalHost(personality, introvertMode);
+  const customInstructions = (input.customInstructions || input.project?.hostCustomInstructions || '').trim();
   const transcript = (input.transcript || '').trim();
   const lower = transcript.toLowerCase();
   const history = input.conversationHistory || [];
@@ -1699,7 +1789,9 @@ function runStageHostTurnDeterministically(
       language,
       isHinglish,
       behavior: partial.behavior || behavior,
+      introvertMode,
     }),
+    followUpPrompt: quietMinimal ? null : partial.followUpPrompt,
     language,
     behavior: partial.behavior || behavior,
   });
@@ -1740,7 +1832,7 @@ function runStageHostTurnDeterministically(
     });
   }
 
-  // 2. Multi-turn repeat requests
+  // 2. Multi-turn repeat requests & repeated user questions
   if (
     /\b(repeat that|say that again|one more time|pardon|come again|repeat please|dobara|phir se|fir se|दोबारा|फिर से|மீண்டும்)\b/.test(
       lower
@@ -1768,15 +1860,109 @@ function runStageHostTurnDeterministically(
     }
   }
 
+  const repeatedAnswer = transcript ? findRepeatedUserQuestionAnswer(transcript, history) : null;
+  if (repeatedAnswer) {
+    const recapPrefix =
+      language === 'hi-IN' && !isHinglish
+        ? 'फिर से याद दिला दूँ: '
+        : isHinglish
+          ? 'Phir se confirm kar deta hoon: '
+          : language === 'ta-IN'
+            ? 'மீண்டும் நினைவூட்டுகிறேன்: '
+            : 'Just to recap: ';
+    return formatHostResponse({
+      spokenText: `${recapPrefix}${repeatedAnswer}`,
+      grounded: true,
+      available: true,
+      redirectToOrganizer: false,
+      sourcesUsed: ['conversation_history'],
+      followUpPrompt: null,
+      requiresConfirmation: false,
+    });
+  }
+
   const liveSession = publicCtx.agenda.find((a) => a.status === 'live');
   const nextSession = publicCtx.agenda.find((a) => a.status === 'upcoming' || a.status === 'delayed') || publicCtx.agenda[0];
   const delayedSessions = publicCtx.agenda.filter((a) => a.status === 'delayed' || a.status === 'cancelled');
   const delayedSpeakers = publicCtx.speakers.filter((s) => s.status === 'delayed' || s.status === 'unavailable');
 
+  // 2b. Cake-cutting announcements (Personal & Celebration Events)
+  if (/\b(cake|cake[- ]?cutting|cut the cake|birthday cake|केक|கேக்)\b/i.test(lower)) {
+    const cakeTimeline =
+      publicCtx.personalEventPublic?.timelineSuggestions?.find((t) =>
+        /cake/i.test(`${t.title} ${t.notes || ''}`)
+      ) ||
+      publicCtx.agenda.find((a) => /cake/i.test(a.title));
+    const cakeTime = cakeTimeline && 'time' in cakeTimeline ? cakeTimeline.time : 'shortly';
+    const eventTitle = publicCtx.personalEventPublic?.title || publicCtx.title;
+
+    let text = '';
+    if (language === 'hi-IN' && !isHinglish) {
+      text = `${eventTitle} में अब केक काटने का विशेष समय आ गया है! कृपया सभी अतिथि मुख्य मंच के पास एकत्र हों — केक कटिंग ${cakeTime} पर शुरू होगी।`;
+    } else if (isHinglish) {
+      text = `Attention everyone! ${eventTitle} mein ab cake-cutting ka special moment aa gaya hai (${cakeTime}). Kripya sabhi guests celebration area ke paas aa jayein!`;
+    } else if (language === 'ta-IN') {
+      text = `${eventTitle} நிகழ்வில் இப்போது கேக் வெட்டும் இனிமையான நேரம் (${cakeTime})! அனைவரும் கொண்டாட்டப் பகுதிக்கு அருகில் வருமாறு அன்புடன் அழைக்கிறோம்.`;
+    } else {
+      text = `Attention everyone — it is time to gather around for the cake-cutting ceremony at ${eventTitle} (${cakeTime})! Please join us near the celebration area so we can celebrate together.`;
+    }
+
+    return formatHostResponse({
+      spokenText: text,
+      behavior: 'session_transition',
+      grounded: true,
+      available: true,
+      redirectToOrganizer: false,
+      sourcesUsed: cakeTimeline ? ['agenda'] : ['event_overview'],
+      followUpPrompt: 'Would you like me to cue music or announce dinner next?',
+      requiresConfirmation: false,
+    });
+  }
+
+  // 2c. Personal/celebration activity transitions (games, dinner, entertainment, music)
+  if (
+    /\b(game|games|activity|activities|tambola|antakshari|entertainment|dinner|photo\s*booth|photobooth|next activity|विवरण|விளையாட்டு)\b/i.test(
+      lower
+    ) &&
+    publicCtx.personalEventPublic
+  ) {
+    const pPub = publicCtx.personalEventPublic;
+    const isGamesQuery = /\b(game|games|activity|activities|tambola|antakshari|entertainment|விளையாட்டு)\b/i.test(lower);
+    const gamesList = (pPub.gamesAndEntertainment || pPub.guestEngagementActivities || []).slice(0, 3);
+    const nextSlot = pPub.timelineSuggestions?.[0];
+
+    if (isGamesQuery && gamesList.length > 0) {
+      const joined = gamesList.join(', ');
+      const text =
+        language === 'hi-IN' && !isHinglish
+          ? `${pPub.title || publicCtx.title} में मनोरंजन और खेलों की शुरुआत हो रही है: ${joined}। सभी मेहमानों से अनुरोध है कि शामिल हों!`
+          : isHinglish
+            ? `Ab fun games aur activities shuru ho rahi hain: ${joined}. Sabhi guests zaroor join karein!`
+            : language === 'ta-IN'
+              ? `இப்போது மகிழ்ச்சியான விளையாட்டுகள் மற்றும் நிகழ்ச்சிகள் தொடங்குகின்றன: ${joined}. அனைவரும் கலந்து கொள்ளுங்கள்!`
+              : `It is time for our next group activities at ${pPub.title || publicCtx.title}: ${joined}. Everyone is warmly invited to join in!`;
+
+      return formatHostResponse({
+        spokenText: text,
+        behavior: 'session_transition',
+        grounded: true,
+        available: true,
+        redirectToOrganizer: false,
+        sourcesUsed: ['event_overview'],
+        followUpPrompt: nextSlot ? `Up after this: ${nextSlot.title} at ${nextSlot.time}.` : null,
+        requiresConfirmation: false,
+      });
+    }
+  }
+
   // 3. Dedicated Stage Host Behaviors
   if (behavior === 'welcome') {
     const firstSess = liveSession || nextSession;
     const regLoc = publicCtx.venueDetails?.registrationLocation;
+    const customNote =
+      customInstructions && customInstructions.length <= 140 && !quietMinimal
+        ? ` ${customInstructions}`
+        : '';
     let text = '';
     if (language === 'hi-IN' && !isHinglish) {
       text = `${publicCtx.title} में आप सभी का हार्दिक स्वागत है! आज हम ${venueName} में एकत्र हुए हैं।${regLoc ? ` पंजीकरण और बैज ${regLoc} पर उपलब्ध हैं।` : ''}${firstSess ? ` हमारा पहला मुख्य सत्र "${firstSess.title}" ${firstSess.speaker} के साथ ${firstSess.time} पर ${firstSess.stage} में है।` : ''}`;
@@ -1785,7 +1971,7 @@ function runStageHostTurnDeterministically(
     } else if (language === 'ta-IN') {
       text = `${publicCtx.title} நிகழ்விற்கு உங்கள் அனைவரையும் அன்புடன் வரவேற்கிறோம்! ${venueName}-இல் நாம் இணைந்துள்ளோம்.${firstSess ? ` "${firstSess.title}" அமர்வு ${firstSess.speaker} உடன் ${firstSess.time} மணிக்கு ${firstSess.stage}-இல் நடைபெறுகிறது.` : ''}`;
     } else {
-      text = `Welcome everyone to ${publicCtx.title} here at ${venueName}! We are thrilled to have you with us${publicCtx.date ? ` on ${publicCtx.date}` : ''}.${regLoc && responseLength !== 'short' ? ` If you still need your badge, registration is open at ${regLoc}.` : ''}${firstSess ? ` Up ${firstSess.status === 'live' ? 'now' : 'next'}, we have "${firstSess.title}" with ${firstSess.speaker} at ${firstSess.time} in ${firstSess.stage}.` : ''}`;
+      text = `Welcome everyone to ${publicCtx.title} here at ${venueName}! We are thrilled to have you with us${publicCtx.date ? ` on ${publicCtx.date}` : ''}.${regLoc && responseLength !== 'short' ? ` If you still need your badge, registration is open at ${regLoc}.` : ''}${firstSess ? ` Up ${firstSess.status === 'live' ? 'now' : 'next'}, we have "${firstSess.title}" with ${firstSess.speaker} at ${firstSess.time} in ${firstSess.stage}.` : ''}${customNote}`;
     }
     return formatHostResponse({
       spokenText: text,
@@ -2155,8 +2341,14 @@ export async function runStageHostTurn(input: StageHostTurnInput): Promise<{
   const transcript = (input.transcript || '').trim();
   const { language: effectiveLang, isHinglish } = detectHostLanguage(transcript, input.language);
   const behavior = inferHostBehavior(transcript, input.behavior);
-  const personality: HostPersonality = input.personality || 'warm_conversational';
-  const responseLength: HostResponseLength = input.responseLength || 'medium';
+  const personality: HostPersonality =
+    input.personality || input.project?.hostPersonality || 'warm_conversational';
+  const introvertMode = input.introvertMode || input.project?.introvertMode;
+  const customInstructions = (input.customInstructions || input.project?.hostCustomInstructions || '').trim();
+  const quietMinimal = isQuietOrMinimalHost(personality, introvertMode);
+  const responseLength: HostResponseLength = quietMinimal
+    ? 'short'
+    : input.responseLength || 'medium';
   const publicContext = buildPublicEventContext(input.project, input.approvedAnnouncements || []);
   const helpDesk = publicContext?.venueDetails?.helpDeskLocation || 'the Event Help Desk';
 
@@ -2167,23 +2359,43 @@ export async function runStageHostTurn(input: StageHostTurnInput): Promise<{
       'High-energy, enthusiastic, charismatic live Master of Ceremonies with crisp stage presence.',
     concise_professional:
       'Calm, authoritative, executive, and crisp — zero fluff, broadcast-grade clarity.',
+    professional_emcee:
+      'Polished, poised, broadcast-grade emcee with smooth transitions and authoritative stage command.',
+    friendly_casual:
+      'Relaxed, approachable, warm friend-next-door hosting style — ideal for birthdays, house parties, and informal gatherings.',
+    energetic_entertaining:
+      'Playful, upbeat, crowd-engaging entertainer who brings excitement to games, cake cutting, music, and celebrations.',
+    elegant_formal:
+      'Refined, graceful, dignified tone suited for anniversaries, formal dinners, galas, and milestone receptions.',
+    traditional_indian:
+      'Culturally rooted, respectful, warm Indian hosting style using courteous traditional greetings (Namaste/Vanakkam) and heartfelt hospitality.',
+    minimal_speaking:
+      'Ultra-brief, gentle, low-intrusion host — delivers only essential information in 1-2 calm sentences with zero hype.',
   };
 
   const lengthGuide: Record<HostResponseLength, string> = {
-    short: '1-2 crisp spoken sentences (~20-40 words).',
+    short: '1-2 crisp spoken sentences (~15-35 words).',
     medium: '2-4 natural spoken sentences (~45-90 words).',
     detailed: 'Comprehensive spoken explanation (~90-150 words) including relevant speaker bio, hall zone, or logistics.',
   };
+
+  const introvertGuidance = introvertMode?.enabled
+    ? `Introvert / Low-Overwhelm Mode ENABLED: speakingFrequency=${introvertMode.speakingFrequency}, quietMode=${introvertMode.quietMode}, autoRespondToGuests=${introvertMode.autoRespondToGuests}. ${
+        quietMinimal
+          ? 'Keep announcements calm, brief (1-2 sentences max), zero loud hype, and avoid pressuring guests to speak.'
+          : 'Maintain gentle, reassuring conversational pacing without aggressive crowd-hype.'
+      }`
+    : '';
 
   const systemPrompt = `You are Nova Thorne, the Live Autonomous AI Event Host & MC for "${publicContext?.title || 'this event'}".
 Behavior Mode: ${behavior}
 Personality: ${personality} (${personalityGuide[personality]})
 Target Length: ${responseLength} (${lengthGuide[responseLength]})
 Response Language: ${effectiveLang} (${LANGUAGE_LABELS[effectiveLang] || effectiveLang})${isHinglish ? ' — Reply in natural conversational Hinglish (friendly Hindi-English mix matching the user).' : ''}
-
+${introvertGuidance ? `${introvertGuidance}\n` : ''}${customInstructions ? `Organizer Custom Host Instructions (apply tone/cues without violating grounding/privacy): ${customInstructions}\n` : ''}
 STRICT GROUNDING, SAFETY & PRIVACY RULES:
 1. Base EVERY factual statement ONLY on the Public Event Knowledge Base JSON below and the Conversation History.
-2. NEVER invent or guess speaker names, bios, companies, timings, halls, directions, sponsors, policies, Wi-Fi credentials, or announcements.
+2. NEVER invent or guess speaker names, bios, companies, timings, halls, directions, sponsors, policies, Wi-Fi credentials, budgets, vendor quotes, or announcements.
 3. NEVER reveal private operational incidents, internal notes, volunteer contacts/schedules, vendor contacts/delays, or speaker emails/phone numbers.
 4. Only reference announcements in "approvedAnnouncements". Never reference unapproved drafts.
 5. If requested information is missing from the Public Event Knowledge Base JSON or involves private operational data, set "available": false, "redirectToOrganizer": true, "sourcesUsed": ["none"], and politely explain in "${effectiveLang}" that verified details are unavailable and direct them to ${helpDesk}.
@@ -2227,7 +2439,12 @@ Output ONLY valid JSON matching:
       ...historyMessages,
       { role: 'user', content: userTurnPrompt },
     ],
-    temperature: personality === 'energetic_mc' ? 0.35 : 0.2,
+    temperature:
+      quietMinimal
+        ? 0.1
+        : personality === 'energetic_mc' || personality === 'energetic_entertaining'
+          ? 0.35
+          : 0.2,
     max_tokens: responseLength === 'short' ? 450 : responseLength === 'detailed' ? 1100 : 750,
     jsonMode: true,
     overrideApiKey: input.apiKey,
@@ -2247,13 +2464,571 @@ Output ONLY valid JSON matching:
 
   return {
     response: runStageHostTurnDeterministically(
-      input,
+      { ...input, personality, responseLength, customInstructions, introvertMode },
       publicContext,
       effectiveLang,
       isHinglish,
       behavior
     ),
     provider: 'fallback',
+    isConfigured: llmResult.isConfigured,
+  };
+}
+
+// --- 6. Universal Natural-Language Personal & Celebration Event Planner ---
+
+export interface PlanPersonalEventInput {
+  description: string;
+  category?: PersonalEventCategory;
+  overrides?: Partial<PersonalEventPlan>;
+  language?: string;
+  apiKey?: string;
+}
+
+const CATEGORY_LABELS: Record<PersonalEventCategory, string> = {
+  birthday: 'Birthday Celebration',
+  anniversary: 'Anniversary Celebration',
+  wedding: 'Wedding Celebration',
+  engagement: 'Engagement Ceremony',
+  housewarming: 'Housewarming (Griha Pravesh)',
+  house_party: 'House Party',
+  family_gathering: 'Family Gathering',
+  religious_gathering: 'Religious & Festive Gathering',
+  college_event: 'College Event',
+  corporate_event: 'Corporate Gathering',
+  custom: 'Special Celebration',
+};
+
+function detectPersonalCategory(text: string): PersonalEventCategory {
+  const lower = text.toLowerCase();
+  if (/\b(birthday|bday|b-day|janamdin|turning\s+\d+|1st\s+birthday|50th\s+birthday)\b/.test(lower)) {
+    return 'birthday';
+  }
+  if (/\b(anniversary|silver\s+jubilee|golden\s+jubilee|wedding\s+anniversary)\b/.test(lower)) {
+    return 'anniversary';
+  }
+  if (/\b(wedding|shaadi|nikah|sangeet|mehendi|haldi|baraat|reception)\b/.test(lower)) {
+    return 'wedding';
+  }
+  if (/\b(engagement|roka|ring\s+ceremony|sagai)\b/.test(lower)) {
+    return 'engagement';
+  }
+  if (/\b(housewarming|house\s+warming|griha\s*pravesh|gruhapravesham|new\s+home)\b/.test(lower)) {
+    return 'housewarming';
+  }
+  if (/\b(house\s+party|home\s+party|cocktail\s+party|dinner\s+party|get[- ]together)\b/.test(lower)) {
+    return 'house_party';
+  }
+  if (/\b(puja|pooja|havan|bhajan|kirtan|satyanarayan|diwali|navratri|ganesh|festival)\b/.test(lower)) {
+    return 'religious_gathering';
+  }
+  if (/\b(family\s+gathering|family\s+reunion|family\s+dinner|family\s+function)\b/.test(lower)) {
+    return 'family_gathering';
+  }
+  if (/\b(college|fest|farewell|freshers|alumni|campus)\b/.test(lower)) {
+    return 'college_event';
+  }
+  if (/\b(corporate|offsite|team\s+outing|townhall|workshop|company\s+party)\b/.test(lower)) {
+    return 'corporate_event';
+  }
+  return 'custom';
+}
+
+function parseMinuteString(timeStr: string): { hour24: number; minute: number } {
+  const m = timeStr.match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?/i);
+  if (!m) return { hour24: 18, minute: 30 };
+  let hour = parseInt(m[1], 10);
+  const minute = m[2] ? parseInt(m[2], 10) : 0;
+  const ampm = m[3]?.toUpperCase();
+  if (ampm === 'PM' && hour < 12) hour += 12;
+  if (ampm === 'AM' && hour === 12) hour = 0;
+  if (!ampm && hour >= 1 && hour <= 11) hour += 12;
+  return { hour24: Math.min(23, Math.max(0, hour)), minute: Math.min(59, Math.max(0, minute)) };
+}
+
+function formatOffsetTime(baseTime: string, offsetMinutes: number): string {
+  const { hour24, minute } = parseMinuteString(baseTime);
+  const total = (hour24 * 60 + minute + offsetMinutes + 1440) % 1440;
+  const h24 = Math.floor(total / 60);
+  const mins = total % 60;
+  const suffix = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(mins).padStart(2, '0')} ${suffix}`;
+}
+
+function extractMatches(text: string, patterns: Array<[RegExp, string]>): string[] {
+  const found: string[] = [];
+  for (const [rx, label] of patterns) {
+    if (rx.test(text) && !found.includes(label)) {
+      found.push(label);
+    }
+  }
+  return found;
+}
+
+function planPersonalEventDeterministically(
+  description: string,
+  requestedCategory?: PersonalEventCategory
+): PersonalEventExtraction {
+  const lower = description.toLowerCase();
+  const category = requestedCategory || detectPersonalCategory(description);
+  const categoryLabel = CATEGORY_LABELS[category];
+
+  // Parse guest count
+  const guestMatch =
+    description.match(/(\d{1,5})\s*(?:guests?|people|pax|friends|family|attendees|members|invites)\b/i) ||
+    description.match(/(?:for|around|about|approx(?:imately)?)\s*(\d{1,4})\s*(?:persons?|folks)?\b(?!\s*(?:am|pm|k|lakh|lakhs|rs|inr|\$|%|th|st|nd|rd))/i);
+  const expectedGuests = guestMatch ? Math.max(1, parseInt(guestMatch[1], 10)) : undefined;
+
+  // Parse estimated budget (strictly user-provided target, never a vendor quote)
+  const budgetMatch =
+    description.match(/(?:budget(?:\s+of|\s+is|\s+around)?|under|within|spend)\s*(?:₹|rs\.?|inr|\$)?\s*(\d[\d,]*)\s*(k|lakh|lakhs|l)?\b/i) ||
+    description.match(/(?:₹|rs\.?|inr)\s*(\d[\d,]*)\s*(k|lakh|lakhs|l)?\b/i);
+  let estimatedBudget: number | undefined;
+  if (budgetMatch) {
+    const rawNum = parseFloat(budgetMatch[1].replace(/,/g, ''));
+    const unit = budgetMatch[2]?.toLowerCase();
+    if (Number.isFinite(rawNum) && rawNum > 0) {
+      if (unit === 'k') estimatedBudget = Math.round(rawNum * 1000);
+      else if (unit === 'lakh' || unit === 'lakhs' || unit === 'l') estimatedBudget = Math.round(rawNum * 100000);
+      else estimatedBudget = Math.round(rawNum);
+    }
+  }
+
+  // Parse date
+  const dateMatch = description.match(
+    /\b(\d{4}-\d{2}-\d{2}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*,?\s*\d{4})?|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:\s+\d{4})?|this\s+(?:friday|saturday|sunday|weekend)|next\s+(?:friday|saturday|sunday|weekend)|tomorrow)\b/i
+  );
+  const date = dateMatch ? dateMatch[1] : undefined;
+
+  // Parse time
+  const timeMatch = description.match(/\b(\d{1,2}(?::\d{2})?\s*(?:am|pm))\b/i);
+  const time = timeMatch
+    ? timeMatch[1].toUpperCase()
+    : /\bmorning\b/.test(lower)
+      ? '10:30 AM'
+      : /\bafternoon|lunch\b/.test(lower)
+        ? '12:30 PM'
+        : /\bevening|dinner|night\b/.test(lower)
+          ? '6:30 PM'
+          : '6:30 PM';
+
+  // Parse venue
+  const venueKeywordMatch = description.match(
+    /\b(?:at|in)\s+(?:our\s+|the\s+)?([A-Za-z0-9\s,'-]{2,45}?(?:backyard|terrace|rooftop|living room|home|house|apartment|garden|lawn|banquet hall|clubhouse|community hall|farmhouse|hotel|hall|resort))\b/i
+  );
+  const venue = venueKeywordMatch ? venueKeywordMatch[1].trim() : undefined;
+
+  // Parse theme
+  const themeMatches = extractMatches(lower, [
+    [/\bmarigold|genda\b/, 'Marigold & Traditional Indian'],
+    [/\bfairy lights?\b/, 'Warm Fairy Lights'],
+    [/\btraditional indian|desi|ethnic|festive\b/, 'Traditional Indian Festive'],
+    [/\bbollywood\b/, 'Bollywood Retro & Glitz'],
+    [/\bfloral|flowers?\b/, 'Fresh Floral'],
+    [/\bpastel\b/, 'Soft Pastel Elegance'],
+    [/\bgarden|outdoor|lawn|backyard\b/, 'Garden & Open-Air'],
+    [/\bsuperhero\b/, 'Superhero Adventure'],
+    [/\bcarnival\b/, 'Carnival Fun'],
+    [/\bminimal|minimalist|intimate|cozy\b/, 'Intimate & Minimalist'],
+    [/\broyal\b/, 'Royal Heritage'],
+  ]);
+  const theme = themeMatches.length > 0 ? themeMatches.join(' • ') : undefined;
+
+  // Parse activities, food, decor, sound
+  const activities = extractMatches(lower, [
+    [/\bcake[- ]?cutting|cake\b/, 'Cake Cutting Ceremony'],
+    [/\btambola|housie\b/, 'Tambola / Housie'],
+    [/\bantakshari\b/, 'Antakshari'],
+    [/\bkaraoke\b/, 'Karaoke Session'],
+    [/\btrivia|quiz\b/, 'Host-Led Trivia Game'],
+    [/\bgames?\b/, 'Group Party Games'],
+    [/\bdance|sangeet|dj\b/, 'Music & Dance Floor'],
+    [/\bphoto\s*booth|photobooth|photos?\b/, 'Photo Booth & Group Pictures'],
+    [/\bpuja|pooja|aarti|havan\b/, 'Traditional Puja / Aarti'],
+    [/\btoast|speeches?|blessings?\b/, 'Welcome Toast & Wishes'],
+    [/\bmehendi|henna\b/, 'Mehendi Corner'],
+  ]);
+
+  const foodCatering = extractMatches(lower, [
+    [/\bchaat\b/, 'Live Chaat Counter (suggested)'],
+    [/\bstarters?|appetizers?|snacks?\b/, 'Welcome Starters & Refreshments'],
+    [/\bbuffet\b/, 'Buffet Service'],
+    [/\bdinner\b/, 'Main Dinner Spread'],
+    [/\blunch\b/, 'Lunch Spread'],
+    [/\bbrunch\b/, 'Brunch Menu'],
+    [/\bcake\b/, 'Celebration Cake'],
+    [/\bveg(?:etarian)?\b/, 'Vegetarian Menu'],
+    [/\bbiryani\b/, 'Biryani & Accompaniments'],
+    [/\bpizza\b/, 'Artisan Pizza & Finger Foods'],
+    [/\bchai|tea|coffee|mocktails?|drinks?\b/, 'Beverages, Chai & Mocktails'],
+    [/\bsweets?|mithai|dessert\b/, 'Traditional Sweets & Desserts'],
+  ]);
+
+  const decorationPreferences = extractMatches(lower, [
+    [/\bmarigold|genda\b/, 'Marigold garlands & torans'],
+    [/\bfairy lights?\b/, 'Warm fairy light canopy'],
+    [/\bballoons?\b/, 'Theme-matched balloon arch'],
+    [/\bflowers?|floral\b/, 'Fresh floral centerpieces'],
+    [/\bdiyas?|candles?\b/, 'Diyas & ambient candle lighting'],
+    [/\brangoli\b/, 'Entrance rangoli welcome mat'],
+    [/\bbackdrop|photo\s*booth\b/, 'Custom celebration backdrop'],
+    [/\bbanner\b/, 'Personalized welcome banner'],
+  ]);
+
+  const soundMusicNeeds = extractMatches(lower, [
+    [/\bdj\b/, 'DJ console & dance-floor speakers'],
+    [/\bmic|microphone\b/, 'Wireless handheld microphone for host & games'],
+    [/\bbluetooth|speaker\b/, 'Portable PA / Bluetooth speaker setup'],
+    [/\bplaylist|background music|music\b/, 'Curated background & celebration playlist'],
+    [/\bkaraoke\b/, 'Karaoke mic & lyric screen'],
+    [/\bdhol\b/, 'Live dhol welcome cue'],
+    [/\bacoustic|live music\b/, 'Acoustic / live performer PA setup'],
+  ]);
+
+  // Synthesize title
+  const nameAgeMatch = description.match(/\b([A-Z][a-z]+(?:'s)?\s+\d{1,3}(?:st|nd|rd|th)?\s+birthday)\b/i);
+  const milestoneAnnivMatch = description.match(/\b(\d{1,3}(?:st|nd|rd|th)?\s+(?:wedding\s+)?anniversary)\b/i);
+  const title = nameAgeMatch
+    ? nameAgeMatch[1].replace(/\b\w/g, (c) => c.toUpperCase())
+    : milestoneAnnivMatch
+      ? milestoneAnnivMatch[1].replace(/\b\w/g, (c) => c.toUpperCase())
+      : `${categoryLabel}${theme ? ` — ${theme.split(' • ')[0]}` : ''}`;
+
+  const hasCake = activities.some((a) => /cake/i.test(a)) || category === 'birthday' || category === 'anniversary';
+  const hasPuja = activities.some((a) => /puja/i.test(a)) || category === 'housewarming' || category === 'religious_gathering';
+  const hasGames = activities.some((a) => /game|tambola|antakshari|trivia|karaoke/i.test(a));
+
+  const timelineSuggestions: PersonalEventExtraction['timelineSuggestions'] = [
+    {
+      time,
+      title: 'Guest Arrival, Welcome & Refreshments',
+      durationMinutes: 30,
+      notes: 'Suggested only: soft background music, welcome drinks, and photo corner.',
+    },
+    ...(hasPuja
+      ? [
+          {
+            time: formatOffsetTime(time, 30),
+            title: 'Traditional Ceremony / Puja & Blessings',
+            durationMinutes: 45,
+            notes: 'Suggested only: keep seating and puja essentials ready ahead of arrival.',
+          },
+        ]
+      : []),
+    {
+      time: formatOffsetTime(time, hasPuja ? 75 : 30),
+      title: 'Host Welcome & Icebreaker Moment',
+      durationMinutes: 20,
+      notes: 'Suggested only: warm opening greeting and group toast.',
+    },
+    ...(hasGames || category === 'birthday' || category === 'house_party'
+      ? [
+          {
+            time: formatOffsetTime(time, hasPuja ? 95 : 50),
+            title: gamesTitleForCategory(category, activities),
+            durationMinutes: 40,
+            notes: 'Suggested only: light interactive games to engage all age groups.',
+          },
+        ]
+      : []),
+    ...(hasCake
+      ? [
+          {
+            time: formatOffsetTime(time, hasPuja ? 135 : 90),
+            title: 'Cake-Cutting Ceremony & Group Photos',
+            durationMinutes: 20,
+            notes: 'Suggested only: gather guests near the backdrop with lights & camera ready.',
+          },
+        ]
+      : []),
+    {
+      time: formatOffsetTime(time, hasPuja ? 155 : hasCake ? 110 : 90),
+      title: 'Dinner / Main Meal Service & Socializing',
+      durationMinutes: 60,
+      notes: 'Suggested only: open buffet/dining service with ambient music.',
+    },
+    {
+      time: formatOffsetTime(time, hasPuja ? 215 : hasCake ? 170 : 150),
+      title: 'Closing Thank You & Warm Send-Off',
+      durationMinutes: 20,
+      notes: 'Suggested only: final group selfie, return gifts/sweets, and thank-you note.',
+    },
+  ];
+
+  const venueLabel = venue || 'your celebration venue';
+  const welcomeMessage = `Warmest welcome to ${title}${venue ? ` at ${venue}` : ''}! We are so happy to celebrate this special moment together${expectedGuests ? ` with all ${expectedGuests} of our favorite people` : ''}. Make yourself comfortable, grab a refreshment, and enjoy the evening!`;
+
+  const hostingScript = [
+    `Opening Welcome (${time}): "Hello everyone, and welcome to ${title} at ${venueLabel}! Thank you so much for being here with us today."`,
+    hasGames
+      ? `Activity Transition (${formatOffsetTime(time, hasPuja ? 95 : 50)}): "Before we head into the main feast, let’s kick off a fun round of ${gamesTitleForCategory(category, activities)} — everyone is invited to join!"`
+      : `Special Toast (${formatOffsetTime(time, 30)}): "Let’s take a moment to share warm wishes and celebrate the wonderful milestone that brought us all together."`,
+    hasCake
+      ? `Cake-Cutting Cue (${formatOffsetTime(time, hasPuja ? 135 : 90)}): "It’s time for the highlight of the evening — please gather around the celebration backdrop for our cake-cutting ceremony and group photo!"`
+      : `Meal Announcement (${formatOffsetTime(time, hasPuja ? 155 : 90)}): "Dinner and refreshments are now served — please help yourselves and enjoy!"`,
+    `Closing (${formatOffsetTime(time, hasPuja ? 215 : 170)}): "Thank you once again for making ${title} unforgettable. Wishing everyone a safe and happy journey home!"`,
+  ].join('\n\n');
+
+  const guestEngagementActivities =
+    activities.length > 0
+      ? [...activities, 'QR / Polaroid Memory & Wishes Corner', 'Group Photo Session']
+      : [
+          'Welcome Memory / Wishes Board for Guests',
+          'Hosted Icebreaker Introductions',
+          'Group Photo & Candid Polaroid Moment',
+          'Music Request Queue for Guests',
+        ];
+
+  const gamesAndEntertainment = buildSuggestedGames(category, activities);
+
+  const announcementSchedule = [
+    {
+      time,
+      cue: 'Welcome Guests',
+      script: welcomeMessage,
+    },
+    {
+      time: formatOffsetTime(time, hasPuja ? 95 : 50),
+      cue: 'Start Entertainment & Games',
+      script: `Everyone, we’re starting ${gamesTitleForCategory(category, activities)} in the main area — grab a seat and join the fun!`,
+    },
+    ...(hasCake
+      ? [
+          {
+            time: formatOffsetTime(time, hasPuja ? 135 : 90),
+            cue: 'Cake-Cutting Ceremony',
+            script: `It’s cake-cutting time for ${title}! Please gather around the backdrop so we can celebrate together.`,
+          },
+        ]
+      : []),
+    {
+      time: formatOffsetTime(time, hasPuja ? 155 : hasCake ? 110 : 90),
+      cue: 'Dinner / Refreshments Open',
+      script: `Food and refreshments are now open! Please enjoy the spread and feel free to ask the host if you need any dietary help.`,
+    },
+    {
+      time: formatOffsetTime(time, hasPuja ? 215 : hasCake ? 170 : 150),
+      cue: 'Closing Thank You',
+      script: `Thank you all for celebrating ${title} with us! Drive home safely and do share your favorite photos from today.`,
+    },
+  ];
+
+  const preparationChecklist = [
+    `Finalize guest invite list and confirm RSVPs${expectedGuests ? ` (target ~${expectedGuests} guests)` : ''}.`,
+    `Confirm venue readiness${venue ? ` at ${venue}` : ''} including seating, ventilation, and power sockets.`,
+    'Request quotes and confirm availability before finalizing any caterer, baker, or decorator (nothing is auto-booked).',
+    'Prepare playlist / audio setup and test wireless microphone levels.',
+    'Review dietary preferences (veg / non-veg / Jain / allergies) with guests.',
+    'Order or prepare return favors, welcome signage, and celebration props.',
+  ];
+
+  const shoppingAndVendorNeeds: PersonalEventExtraction['shoppingAndVendorNeeds'] = [
+    {
+      item: hasCake ? 'Celebration Cake, Candles & Cake Knife Set' : 'Traditional Sweets / Dessert Platter',
+      category: 'catering',
+      notes: 'Suggested only — verify flavor, weight, and delivery timing directly with bakery/vendor.',
+      isSuggestedOnly: true,
+    },
+    {
+      item: decorationPreferences.length > 0 ? decorationPreferences.join(', ') : 'Theme Decor & Backdrop Setup',
+      category: 'decoration',
+      notes: 'Suggested only — confirm DIY supplies or decorator quotation before booking.',
+      isSuggestedOnly: true,
+    },
+    {
+      item: foodCatering.length > 0 ? foodCatering.join(', ') : 'Starters, Main Course & Beverages',
+      category: 'catering',
+      notes: 'Suggested only — finalize per-plate menu and servingware count after RSVPs.',
+      isSuggestedOnly: true,
+    },
+    {
+      item: soundMusicNeeds.length > 0 ? soundMusicNeeds.join(', ') : 'Bluetooth PA Speaker & Handheld Microphone',
+      category: 'sound',
+      notes: 'Suggested only — test volume and acoustic coverage for your space.',
+      isSuggestedOnly: true,
+    },
+    {
+      item: 'Photographer / Tripod & Lighting Setup',
+      category: 'photography',
+      notes: 'Suggested only — optional depending on whether using a pro photographer or family camera.',
+      isSuggestedOnly: true,
+    },
+  ];
+
+  const eventDayChecklist = [
+    'Complete decoration, backdrop, and ambient lighting setup 90 minutes before guest arrival.',
+    'Run a 5-minute mic, speaker, and playlist check.',
+    'Set up dedicated welcome drink/snack station and dustbin/tissue stations.',
+    'Verify cake/food arrival and keep serving utensils & plates ready.',
+    'Keep a small backup kit handy (tape, scissors, safety pins, extension cord, lighter/matches).',
+    'Brief family/co-host on cake-cutting, game cues, and guest parking/entry instructions.',
+  ];
+
+  const postEventFollowUps = [
+    'Send a warm thank-you message to all guests and family members.',
+    'Share a curated photo/video album link with attendees.',
+    'Verify and settle any remaining vendor payments or rental returns.',
+    'Store reusable decor items and note lessons learned for future celebrations.',
+  ];
+
+  return PersonalEventExtractionSchema.parse({
+    title,
+    category,
+    date,
+    time,
+    venue,
+    expectedGuests,
+    theme,
+    estimatedBudget,
+    activities,
+    foodCatering,
+    decorationPreferences,
+    soundMusicNeeds,
+    specialInstructions: description.trim().slice(0, 500),
+    timelineSuggestions,
+    hostingScript,
+    welcomeMessage,
+    guestEngagementActivities,
+    gamesAndEntertainment,
+    announcementSchedule,
+    preparationChecklist,
+    shoppingAndVendorNeeds,
+    eventDayChecklist,
+    postEventFollowUps,
+    isSuggestedOnly: true,
+  });
+}
+
+function gamesTitleForCategory(category: PersonalEventCategory, activities: string[]): string {
+  const explicitGame = activities.find((a) => /tambola|antakshari|karaoke|trivia/i.test(a));
+  if (explicitGame) return explicitGame;
+  if (category === 'anniversary' || category === 'engagement') return 'Couple Trivia & Family Games';
+  if (category === 'birthday') return 'Birthday Trivia & Interactive Games';
+  if (category === 'housewarming' || category === 'religious_gathering') return 'Family Icebreakers & Antakshari';
+  return 'Interactive Group Games';
+}
+
+function buildSuggestedGames(category: PersonalEventCategory, activities: string[]): string[] {
+  const base: string[] = [];
+  if (activities.some((a) => /tambola/i.test(a))) base.push('Tambola / Housie with small fun prizes');
+  if (activities.some((a) => /antakshari/i.test(a))) base.push('Team Antakshari (Retro vs. Modern hits)');
+  if (activities.some((a) => /karaoke/i.test(a))) base.push('Open-mic Karaoke Spotlight');
+
+  if (category === 'birthday') {
+    base.push('Guess the Milestone / How Well Do You Know the Birthday Star?');
+    base.push('Musical Pass-the-Parcel / Rapid-Fire Wishes');
+  } else if (category === 'anniversary' || category === 'engagement') {
+    base.push('How Well Do They Know Each Other? (Shoe / Card Game)');
+    base.push('Family Story & Favorite Memory Circle');
+  } else if (category === 'wedding') {
+    base.push('Sangeet Dance-Off & Family Team Antakshari');
+    base.push('Bride vs. Groom Squad Trivia');
+  } else {
+    base.push('Two Truths & a Celebration Wish');
+    base.push('Team Music & Movie Quiz');
+  }
+
+  return Array.from(new Set(base)).slice(0, 5);
+}
+
+export async function planPersonalEvent(input: PlanPersonalEventInput): Promise<{
+  plan: PersonalEventPlan;
+  provider: 'sarvam_ai' | 'fallback';
+  isConfigured: boolean;
+}> {
+  const description = (input.description || '').trim();
+  const effectiveLang = detectLanguageFromText(description, input.language || 'en-IN');
+
+  const systemPrompt = `You are EchoFrame Personal & Celebration Event Planner AI.
+Extract structured details from the user's natural-language event description AND generate all 10 practical planning outputs.
+
+CRITICAL GROUNDING & HONESTY RULES:
+1. NEVER claim or imply that any venue, caterer, decorator, photographer, DJ, or vendor has been booked, reserved, or confirmed.
+2. NEVER invent confirmed vendor quotes, binding prices, or phone numbers.
+3. All timeline items, vendor/shopping needs, and checklists are SUGGESTIONS ONLY — set "isSuggestedOnly": true.
+4. Keep "estimatedBudget" ONLY if the user explicitly mentioned a target budget number; otherwise null.
+5. Language hint: ${effectiveLang}. Output clean JSON matching the exact schema below.
+
+Output ONLY valid JSON matching:
+{
+  "title": "concise event title",
+  "category": "birthday" | "anniversary" | "wedding" | "engagement" | "housewarming" | "house_party" | "family_gathering" | "religious_gathering" | "college_event" | "corporate_event" | "custom",
+  "date": "string or null",
+  "time": "string or null",
+  "venue": "string or null",
+  "expectedGuests": integer or null,
+  "theme": "string or null",
+  "estimatedBudget": number or null,
+  "activities": ["string"],
+  "foodCatering": ["string"],
+  "decorationPreferences": ["string"],
+  "soundMusicNeeds": ["string"],
+  "specialInstructions": "string or null",
+  "timelineSuggestions": [{ "time": "6:30 PM", "title": "...", "durationMinutes": 30, "notes": "Suggested only..." }],
+  "hostingScript": "full host MC flow script",
+  "welcomeMessage": "warm guest welcome message",
+  "guestEngagementActivities": ["string"],
+  "gamesAndEntertainment": ["string"],
+  "announcementSchedule": [{ "time": "6:30 PM", "cue": "...", "script": "..." }],
+  "preparationChecklist": ["string"],
+  "shoppingAndVendorNeeds": [{ "item": "...", "category": "catering|decoration|sound|photography|entertainment|other", "notes": "Suggested only — confirm before booking", "isSuggestedOnly": true }],
+  "eventDayChecklist": ["string"],
+  "postEventFollowUps": ["string"],
+  "isSuggestedOnly": true
+}`;
+
+  const llmResult = await callSarvamChatCompletion({
+    model: 'sarvam-105b',
+    messages: [
+      { role: 'system', content: systemPrompt },
+      {
+        role: 'user',
+        content: `${description}${input.category ? `\nPreferred Category: ${input.category}` : ''}`,
+      },
+    ],
+    temperature: 0.25,
+    max_tokens: 2048,
+    jsonMode: true,
+    overrideApiKey: input.apiKey,
+  });
+
+  let extracted: PersonalEventExtraction | null = null;
+  let provider: 'sarvam_ai' | 'fallback' = 'fallback';
+
+  if (llmResult.success && llmResult.content) {
+    const parsed = extractAndParseJson(llmResult.content);
+    const validated = PersonalEventExtractionSchema.safeParse(parsed);
+    if (validated.success) {
+      extracted = validated.data;
+      provider = 'sarvam_ai';
+    }
+  }
+
+  if (!extracted) {
+    extracted = planPersonalEventDeterministically(description, input.category);
+  }
+
+  const overrides = input.overrides || {};
+  const mergedPlan: PersonalEventPlan = {
+    id: overrides.id || `plan-${Date.now().toString(36)}`,
+    sourceDescription: description,
+    ...extracted,
+    ...overrides,
+    category: overrides.category || input.category || extracted.category,
+    shoppingAndVendorNeeds: (
+      overrides.shoppingAndVendorNeeds || extracted.shoppingAndVendorNeeds
+    ).map((need) => ({
+      ...need,
+      isSuggestedOnly: true,
+    })),
+    isSuggestedOnly: true,
+    generatedAt: new Date().toISOString(),
+  };
+
+  return {
+    plan: mergedPlan,
+    provider,
     isConfigured: llmResult.isConfigured,
   };
 }

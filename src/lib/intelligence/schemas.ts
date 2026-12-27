@@ -151,7 +151,114 @@ export const HostPersonalitySchema = z.enum([
   'warm_conversational',
   'energetic_mc',
   'concise_professional',
+  'professional_emcee',
+  'friendly_casual',
+  'energetic_entertaining',
+  'elegant_formal',
+  'traditional_indian',
+  'minimal_speaking',
 ]);
+
+export const IntrovertModeSchema = z.object({
+  enabled: z.boolean().default(false),
+  speakingFrequency: z.enum(['minimal', 'balanced', 'proactive']).default('balanced'),
+  quietMode: z.boolean().default(false),
+  autoRespondToGuests: z.boolean().default(true),
+  preferWrittenConfirmations: z.boolean().optional(),
+});
+
+export const PersonalEventCategorySchema = z.enum([
+  'birthday',
+  'anniversary',
+  'wedding',
+  'engagement',
+  'housewarming',
+  'house_party',
+  'family_gathering',
+  'religious_gathering',
+  'college_event',
+  'corporate_event',
+  'custom',
+]);
+
+const optionalString = z
+  .string()
+  .nullable()
+  .optional()
+  .transform((v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined));
+
+export const PersonalEventExtractionSchema = z.object({
+  title: z.string().min(1),
+  category: PersonalEventCategorySchema.default('custom'),
+  date: optionalString,
+  time: optionalString,
+  venue: optionalString,
+  expectedGuests: z
+    .number()
+    .int()
+    .min(1)
+    .max(100000)
+    .nullable()
+    .optional()
+    .transform((v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)),
+  theme: optionalString,
+  estimatedBudget: z
+    .number()
+    .min(0)
+    .nullable()
+    .optional()
+    .transform((v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)),
+  activities: z.array(z.string()).default([]),
+  foodCatering: z.array(z.string()).default([]),
+  decorationPreferences: z.array(z.string()).default([]),
+  soundMusicNeeds: z.array(z.string()).default([]),
+  specialInstructions: optionalString,
+  // All 10 AI Planner outputs (strictly suggested-only)
+  timelineSuggestions: z
+    .array(
+      z.object({
+        time: z.string().min(1),
+        title: z.string().min(1),
+        durationMinutes: z
+          .number()
+          .int()
+          .min(1)
+          .max(720)
+          .nullable()
+          .optional()
+          .transform((v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)),
+        notes: optionalString,
+      })
+    )
+    .default([]),
+  hostingScript: z.string().min(1),
+  welcomeMessage: z.string().min(1),
+  guestEngagementActivities: z.array(z.string()).default([]),
+  gamesAndEntertainment: z.array(z.string()).default([]),
+  announcementSchedule: z
+    .array(
+      z.object({
+        time: z.string().min(1),
+        cue: z.string().min(1),
+        script: z.string().min(1),
+      })
+    )
+    .default([]),
+  preparationChecklist: z.array(z.string()).default([]),
+  shoppingAndVendorNeeds: z
+    .array(
+      z.object({
+        item: z.string().min(1),
+        category: z.string().min(1),
+        notes: optionalString,
+        isSuggestedOnly: z.literal(true).default(true),
+      })
+    )
+    .default([]),
+  eventDayChecklist: z.array(z.string()).default([]),
+  postEventFollowUps: z.array(z.string()).default([]),
+  isSuggestedOnly: z.literal(true).default(true),
+});
 
 export const HostResponseLengthSchema = z.enum([
   'short',
@@ -230,3 +337,6 @@ export type HostBehavior = z.infer<typeof HostBehaviorSchema>;
 export type HostPersonality = z.infer<typeof HostPersonalitySchema>;
 export type HostResponseLength = z.infer<typeof HostResponseLengthSchema>;
 export type HostTurnResponse = z.infer<typeof HostTurnResponseSchema>;
+export type IntrovertMode = z.infer<typeof IntrovertModeSchema>;
+export type PersonalEventCategoryValue = z.infer<typeof PersonalEventCategorySchema>;
+export type PersonalEventExtraction = z.infer<typeof PersonalEventExtractionSchema>;

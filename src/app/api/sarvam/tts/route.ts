@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
-  checkRateLimit,
+  buildRateLimitHeaders,
+  checkRateLimitDistributed,
   createRateLimitResponse,
   getClientIp,
   sanitizeError,
@@ -14,7 +15,11 @@ export async function POST(req: Request) {
   let overrideApiKey: string | undefined;
 
   try {
-    const rl = checkRateLimit(`tts:${getClientIp(req)}`, TTS_RATE_LIMIT, TTS_RATE_WINDOW_MS);
+    const rl = await checkRateLimitDistributed(
+      `tts:${getClientIp(req)}`,
+      TTS_RATE_LIMIT,
+      TTS_RATE_WINDOW_MS
+    );
     if (!rl.allowed) {
       return createRateLimitResponse(rl, TTS_RATE_LIMIT, {
         provider: 'simulation',
@@ -24,7 +29,12 @@ export async function POST(req: Request) {
 
     const body = await req.json();
     const { text, language_code, speaker, pace, speech_sample_rate, model, apiKey } = body;
-    overrideApiKey = typeof apiKey === 'string' ? apiKey : undefined;
+    overrideApiKey =
+      process.env.NODE_ENV === 'production'
+        ? undefined
+        : typeof apiKey === 'string'
+          ? apiKey
+          : undefined;
 
     if (!text || typeof text !== 'string' || !text.trim()) {
       return NextResponse.json(
@@ -62,7 +72,7 @@ export async function POST(req: Request) {
       return NextResponse.json(safeResult);
     }
 
-    return NextResponse.json(result);
+    return NextResponse.json(result, { headers: buildRateLimitHeaders(rl, TTS_RATE_LIMIT) });
   } catch (err: unknown) {
     const safeMessage = sanitizeError(err, [overrideApiKey]);
     return NextResponse.json(

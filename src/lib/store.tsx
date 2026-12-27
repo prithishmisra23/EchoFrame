@@ -34,6 +34,9 @@ import {
   AgendaItem,
   EventConflict,
   OperationalProposal,
+  ClientProfile,
+  DecorationRequirement,
+  BudgetItem,
 } from './types';
 import {
   INITIAL_AGENTS,
@@ -44,11 +47,12 @@ import {
   INITIAL_ANNOUNCEMENTS,
   INITIAL_QA_QUESTIONS,
   INITIAL_PROPOSALS,
+  INITIAL_CLIENTS,
 } from './initial-data';
 import { SupabaseSettings, DEFAULT_SUPABASE_SETTINGS, getSupabaseClient } from './supabase-client';
 import { detectEventConflicts, parseTimeToMinutes, formatMinutesToTime } from './conflict-engine';
 import { isDemoProject } from './selectors';
-import { useOptionalAuth } from './auth';
+import { getAuthHeaders, useOptionalAuth } from './auth';
 import confetti from 'canvas-confetti';
 
 export type { EchoFrameTab };
@@ -85,6 +89,7 @@ interface EchoFrameContextType {
   announcements: Announcement[];
   qaQuestions: QaQuestion[];
   proposals: OperationalProposal[];
+  clients: ClientProfile[];
   conflicts: EventConflict[];
   sarvamSettings: SarvamSettings;
   supabaseSettings: SupabaseSettings;
@@ -187,6 +192,25 @@ interface EchoFrameContextType {
   ) => OperationalProposal;
   approveProposal: (proposalId: string, actor?: string) => void;
   rejectProposal: (proposalId: string, reason?: string, actor?: string) => void;
+
+  // Clients, Decorations, Budget
+  createClientProfile: (
+    clientData: Omit<ClientProfile, 'id' | 'createdAt'>
+  ) => ClientProfile;
+  updateClientProfile: (client: ClientProfile) => void;
+  deleteClientProfile: (clientId: string) => void;
+  addDecorationItem: (
+    projectId: string,
+    itemData: Omit<DecorationRequirement, 'id' | 'projectId' | 'createdAt'>
+  ) => DecorationRequirement;
+  updateDecorationItem: (projectId: string, item: DecorationRequirement) => void;
+  deleteDecorationItem: (projectId: string, itemId: string) => void;
+  addBudgetItem: (
+    projectId: string,
+    itemData: Omit<BudgetItem, 'id' | 'projectId' | 'createdAt'>
+  ) => BudgetItem;
+  updateBudgetItem: (projectId: string, item: BudgetItem) => void;
+  deleteBudgetItem: (projectId: string, itemId: string) => void;
 }
 
 const EchoFrameContext = createContext<EchoFrameContextType | undefined>(undefined);
@@ -229,6 +253,8 @@ function sanitizeStoredAgents(rawAgents: any[]): Agent[] {
 export function EchoFrameProvider({ children }: { children: ReactNode }) {
   const auth = useOptionalAuth();
   const currentUserId = auth?.user?.id ?? null;
+  const currentWorkspaceId = auth?.user?.workspaceId ?? null;
+  const currentAccountType = auth?.user?.accountType ?? 'personal';
 
   const [agents, setAgents] = useState<Agent[]>(INITIAL_AGENTS);
   const [projects, setProjects] = useState<Project[]>(INITIAL_PROJECTS);
@@ -238,6 +264,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
   const [announcements, setAnnouncements] = useState<Announcement[]>(INITIAL_ANNOUNCEMENTS);
   const [qaQuestions, setQaQuestions] = useState<QaQuestion[]>(INITIAL_QA_QUESTIONS);
   const [proposals, setProposals] = useState<OperationalProposal[]>(INITIAL_PROPOSALS);
+  const [clients, setClients] = useState<ClientProfile[]>(INITIAL_CLIENTS);
   const [sarvamSettings, setSarvamSettingsState] = useState<SarvamSettings>(DEFAULT_SARVAM_SETTINGS);
   const [supabaseSettings, setSupabaseSettingsState] = useState<SupabaseSettings>(DEFAULT_SUPABASE_SETTINGS);
   const [activeTab, setActiveTabState] = useState<EchoFrameTab>('overview');
@@ -251,6 +278,13 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
   const [isExecutingWorkflow, setIsExecutingWorkflow] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
   const lastSerializedRef = useRef<Record<string, string>>({});
+  const projectsRef = useRef<Project[]>(projects);
+  const qaRef = useRef<QaQuestion[]>(qaQuestions);
+
+  useEffect(() => {
+    projectsRef.current = projects;
+    qaRef.current = qaQuestions;
+  }, [projects, qaQuestions]);
 
   // Event Operator conversation state
   const [eventBrief, setEventBrief] = useState<Partial<EventBrief> | null>(null);
@@ -283,6 +317,89 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
     [supabaseSettings]
   );
 
+  const syncProjectToBackend = useCallback(
+    async (project: Project, isNew = false) => {
+      const headers = getAuthHeaders();
+      if (!currentUserId || Object.keys(headers).length === 0) return;
+      try {
+        if (isNew) {
+          await fetch('/api/events', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...headers },
+            body: JSON.stringify(project),
+          });
+        } else {
+          const patchRes = await fetch(`/api/events/${encodeURIComponent(project.id)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', ...headers },
+            body: JSON.stringify(project),
+          });
+          if (patchRes.status === 404) {
+            await fetch('/api/events', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', ...headers },
+              body: JSON.stringify(project),
+            });
+          }
+        }
+      } catch {
+        // Best-effort backend sync; localStorage remains instant cache
+      }
+    },
+    [currentUserId]
+  );
+
+  const syncClientToBackend = useCallback(
+    async (clientProfile: ClientProfile) => {
+      const headers = getAuthHeaders();
+      if (!currentUserId || Object.keys(headers).length === 0) return;
+      try {
+        await fetch('/api/events', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({ kind: 'client', client: clientProfile }),
+        });
+      } catch {
+        // Best-effort backend sync
+      }
+    },
+    [currentUserId]
+  );
+
+  const syncProposalToBackend = useCallback(
+    async (proposal: OperationalProposal) => {
+      const headers = getAuthHeaders();
+      if (!currentUserId || Object.keys(headers).length === 0) return;
+      try {
+        await fetch('/api/events', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({ kind: 'proposal', proposal }),
+        });
+      } catch {
+        // Best-effort backend sync
+      }
+    },
+    [currentUserId]
+  );
+
+  const syncQaToBackend = useCallback(
+    async (question: QaQuestion) => {
+      const headers = getAuthHeaders();
+      if (!currentUserId || Object.keys(headers).length === 0) return;
+      try {
+        await fetch(`/api/events/${encodeURIComponent(question.projectId)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({ qaQuestion: question }),
+        });
+      } catch {
+        // Best-effort backend sync
+      }
+    },
+    [currentUserId]
+  );
+
   const updateEventBrief = useCallback((updates: Partial<EventBrief>) => {
     setEventBrief((prev) => ({
       ...(prev || {}),
@@ -306,6 +423,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
       const storedAnnouncements = localStorage.getItem('echoframe_announcements');
       const storedQa = localStorage.getItem('echoframe_qa');
       const storedProposals = localStorage.getItem('echoframe_proposals');
+      const storedClients = localStorage.getItem('echoframe_clients');
       const storedSarvam = localStorage.getItem('echoframe_sarvam');
       const storedSupabase = localStorage.getItem('echoframe_supabase');
 
@@ -390,6 +508,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
       if (storedAnnouncements) setAnnouncements(JSON.parse(storedAnnouncements));
       if (storedQa) setQaQuestions(JSON.parse(storedQa));
       if (storedProposals) setProposals(JSON.parse(storedProposals));
+      if (storedClients) setClients(JSON.parse(storedClients));
       if (storedSarvam) setSarvamSettingsState({ ...DEFAULT_SARVAM_SETTINGS, ...JSON.parse(storedSarvam) });
       if (storedSupabase) setSupabaseSettingsState(JSON.parse(storedSupabase));
     } catch (e) {
@@ -412,6 +531,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         ['echoframe_announcements', announcements],
         ['echoframe_qa', qaQuestions],
         ['echoframe_proposals', proposals],
+        ['echoframe_clients', clients],
         ['echoframe_sarvam', sarvamSettings],
         ['echoframe_supabase', supabaseSettings],
       ];
@@ -434,10 +554,89 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
     announcements,
     qaQuestions,
     proposals,
+    clients,
     sarvamSettings,
     supabaseSettings,
     isHydrated,
   ]);
+
+  // Hydrate from backend /api/events when authenticated for cross-device persistence
+  useEffect(() => {
+    if (!isHydrated || !currentUserId) return;
+    const headers = getAuthHeaders();
+    if (Object.keys(headers).length === 0) return;
+
+    let cancelled = false;
+    async function hydrateFromBackend() {
+      try {
+        const res = await fetch('/api/events?includeDemo=true', {
+          method: 'GET',
+          headers,
+          cache: 'no-store',
+        });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          success?: boolean;
+          events?: Project[];
+          clients?: ClientProfile[];
+          qaQuestions?: QaQuestion[];
+          proposals?: OperationalProposal[];
+        };
+        if (!data.success || cancelled) return;
+
+        if (Array.isArray(data.events) && data.events.length > 0) {
+          setProjects((prev) => {
+            const byId = new Map<string, Project>();
+            for (const p of prev) byId.set(p.id, p);
+            for (const srv of data.events!) {
+              byId.set(srv.id, srv);
+            }
+            return Array.from(byId.values());
+          });
+        }
+
+        if (Array.isArray(data.clients) && data.clients.length > 0) {
+          setClients((prev) => {
+            const byId = new Map<string, ClientProfile>();
+            for (const c of prev) byId.set(c.id, c);
+            for (const srv of data.clients!) {
+              byId.set(srv.id, srv);
+            }
+            return Array.from(byId.values());
+          });
+        }
+
+        if (Array.isArray(data.qaQuestions) && data.qaQuestions.length > 0) {
+          setQaQuestions((prev) => {
+            const byId = new Map<string, QaQuestion>();
+            for (const q of prev) byId.set(q.id, q);
+            for (const srv of data.qaQuestions!) {
+              byId.set(srv.id, srv);
+            }
+            return Array.from(byId.values());
+          });
+        }
+
+        if (Array.isArray(data.proposals) && data.proposals.length > 0) {
+          setProposals((prev) => {
+            const byId = new Map<string, OperationalProposal>();
+            for (const pr of prev) byId.set(pr.id, pr);
+            for (const srv of data.proposals!) {
+              byId.set(srv.id, srv);
+            }
+            return Array.from(byId.values());
+          });
+        }
+      } catch {
+        // Offline / localStorage fallback remains intact
+      }
+    }
+
+    void hydrateFromBackend();
+    return () => {
+      cancelled = true;
+    };
+  }, [isHydrated, currentUserId, currentWorkspaceId]);
 
   // Synchronize EchoFrame state across browser tabs (e.g. organizer dashboard <-> /event/[id])
   useEffect(() => {
@@ -454,6 +653,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         setAnnouncements(INITIAL_ANNOUNCEMENTS);
         setQaQuestions(INITIAL_QA_QUESTIONS);
         setProposals(INITIAL_PROPOSALS);
+        setClients(INITIAL_CLIENTS);
         return;
       }
 
@@ -485,6 +685,9 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
             break;
           case 'echoframe_proposals':
             if (Array.isArray(parsed)) setProposals(parsed);
+            break;
+          case 'echoframe_clients':
+            if (Array.isArray(parsed)) setClients(parsed);
             break;
           case 'echoframe_logs':
             if (Array.isArray(parsed)) setActivityLogs(parsed);
@@ -588,11 +791,17 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
 
   const createProject = useCallback(
     (projectData: Partial<Project>): Project => {
-      const newId = `proj-${Date.now().toString(36)}`;
+      const newId = projectData.id || `proj-${Date.now().toString(36)}`;
       const resolvedOwnerId = projectData.ownerId ?? currentUserId ?? 'demo-workspace';
+      const resolvedWorkspaceId =
+        projectData.workspaceId ?? currentWorkspaceId ?? `ws-${resolvedOwnerId}`;
       const newProject: Project = {
         id: newId,
         ownerId: resolvedOwnerId,
+        workspaceId: resolvedWorkspaceId,
+        accountScope: projectData.accountScope ?? currentAccountType,
+        eventCategory: projectData.eventCategory,
+        clientId: projectData.clientId,
         type: projectData.type || 'event',
         title: projectData.title || 'New Untitled Project',
         description: projectData.description || '',
@@ -629,10 +838,28 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         faqs: projectData.faqs || [],
         sponsors: projectData.sponsors || [],
         policies: projectData.policies || [],
+        personalPlan: projectData.personalPlan,
+        decorationItems: projectData.decorationItems || [],
+        budgetItems: projectData.budgetItems || [],
+        publicConfig: projectData.publicConfig || {
+          publicEnabled: true,
+          showSchedule: true,
+          showSpeakers: true,
+          showVenue: true,
+          showAnnouncements: true,
+          showQa: true,
+          showAssistant: true,
+          showSponsors: true,
+          showPolicies: true,
+        },
+        introvertMode: projectData.introvertMode,
+        hostCustomInstructions: projectData.hostCustomInstructions,
+        hostPersonality: projectData.hostPersonality,
         tags: projectData.tags || ['General'],
       };
 
       setProjects((prev) => [newProject, ...prev]);
+      void syncProjectToBackend(newProject, true);
       addActivityLog({
         agentId: 'system',
         agentName: 'EchoFrame Orchestrator',
@@ -645,12 +872,16 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
       });
       return newProject;
     },
-    [addActivityLog, currentUserId]
+    [addActivityLog, currentUserId, currentWorkspaceId, currentAccountType, syncProjectToBackend]
   );
 
-  const updateProject = useCallback((updated: Project) => {
-    setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-  }, []);
+  const updateProject = useCallback(
+    (updated: Project) => {
+      setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      void syncProjectToBackend(updated, false);
+    },
+    [syncProjectToBackend]
+  );
 
   const getVisibleProjectsForUser = useCallback(
     (userId?: string | null): Project[] => {
@@ -662,10 +893,13 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         if (effectiveUserId && project.ownerId === effectiveUserId) {
           return true;
         }
+        if (currentWorkspaceId && project.workspaceId === currentWorkspaceId) {
+          return true;
+        }
         return false;
       });
     },
-    [projects, currentUserId]
+    [projects, currentUserId, currentWorkspaceId]
   );
 
   const addAttendee = useCallback(
@@ -695,7 +929,20 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         })
       );
 
-      const targetProj = projects.find((p) => p.id === projectId);
+      const targetProj = projectsRef.current.find((p) => p.id === projectId);
+      if (targetProj) {
+        void syncProjectToBackend(
+          {
+            ...targetProj,
+            attendees: [newAttendee, ...(targetProj.attendees || [])],
+            metrics: {
+              ...targetProj.metrics,
+              registeredAttendeesCount: (targetProj.metrics.registeredAttendeesCount || 0) + 1,
+            },
+          },
+          false
+        );
+      }
       addActivityLog({
         agentId: 'agent-atlas',
         agentName: 'Atlas Reid',
@@ -709,7 +956,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
 
       return newAttendee;
     },
-    [addActivityLog, projects]
+    [addActivityLog, syncProjectToBackend]
   );
 
   const updateAttendee = useCallback((projectId: string, updatedAttendee: EventAttendee) => {
@@ -1091,6 +1338,8 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
       const newProject: Project = {
         id: projectId,
         ownerId: resolvedOwnerId,
+        workspaceId: currentWorkspaceId ?? `ws-${resolvedOwnerId}`,
+        accountScope: currentAccountType,
         isDemo: resolvedOwnerId === 'demo-workspace',
         type: domain,
         title: projectTitle,
@@ -1122,6 +1371,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
       };
 
       setProjects((prev) => [newProject, ...prev]);
+      void syncProjectToBackend(newProject, true);
       setSelectedProjectId(newProject.id);
 
       if (proposedTasks && proposedTasks.length > 0) {
@@ -1228,7 +1478,16 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
       setActiveTab('operations');
       return newProject;
     },
-    [agents, createTask, addActivityLog, setActiveTab, currentUserId]
+    [
+      agents,
+      createTask,
+      addActivityLog,
+      setActiveTab,
+      currentUserId,
+      currentWorkspaceId,
+      currentAccountType,
+      syncProjectToBackend,
+    ]
   );
 
   // --- Incidents ---
@@ -1535,13 +1794,15 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         moderatorNote: data.moderatorNote,
       };
       setQaQuestions((prev) => [newQ, ...prev]);
+      void syncQaToBackend(newQ);
       return newQ;
     },
-    []
+    [syncQaToBackend]
   );
 
   const moderateQaQuestion = useCallback(
     (questionId: string, status: QaQuestion['status'], moderatorNote?: string) => {
+      const existing = qaRef.current.find((q) => q.id === questionId);
       setQaQuestions((prev) =>
         prev.map((q) =>
           q.id === questionId
@@ -1553,15 +1814,29 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
             : q
         )
       );
+      if (existing) {
+        void syncQaToBackend({
+          ...existing,
+          status,
+          moderatorNote: moderatorNote !== undefined ? moderatorNote : existing.moderatorNote,
+        });
+      }
     },
-    []
+    [syncQaToBackend]
   );
 
-  const setQaPriority = useCallback((questionId: string, priority: QaQuestion['priority']) => {
-    setQaQuestions((prev) =>
-      prev.map((q) => (q.id === questionId ? { ...q, priority } : q))
-    );
-  }, []);
+  const setQaPriority = useCallback(
+    (questionId: string, priority: QaQuestion['priority']) => {
+      const existing = qaRef.current.find((q) => q.id === questionId);
+      setQaQuestions((prev) =>
+        prev.map((q) => (q.id === questionId ? { ...q, priority } : q))
+      );
+      if (existing) {
+        void syncQaToBackend({ ...existing, priority });
+      }
+    },
+    [syncQaToBackend]
+  );
 
   // --- Volunteers, Vendors, Speakers, Agenda ---
   const addVolunteer = useCallback(
@@ -1570,6 +1845,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         ...volunteerData,
         id: `vol-${Date.now().toString(36)}`,
       };
+      const existing = projectsRef.current.find((p) => p.id === projectId);
       setProjects((prev) =>
         prev.map((p) =>
           p.id === projectId
@@ -1577,25 +1853,46 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
             : p
         )
       );
+      if (existing) {
+        void syncProjectToBackend(
+          { ...existing, volunteers: [newVolunteer, ...(existing.volunteers || [])] },
+          false
+        );
+      }
       return newVolunteer;
     },
-    []
+    [syncProjectToBackend]
   );
 
-  const updateVolunteer = useCallback((projectId: string, volunteer: Volunteer) => {
-    setProjects((prev) =>
-      prev.map((p) =>
-        p.id === projectId
-          ? {
-              ...p,
-              volunteers: (p.volunteers || []).map((v) =>
-                v.id === volunteer.id ? volunteer : v
-              ),
-            }
-          : p
-      )
-    );
-  }, []);
+  const updateVolunteer = useCallback(
+    (projectId: string, volunteer: Volunteer) => {
+      const existing = projectsRef.current.find((p) => p.id === projectId);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                volunteers: (p.volunteers || []).map((v) =>
+                  v.id === volunteer.id ? volunteer : v
+                ),
+              }
+            : p
+        )
+      );
+      if (existing) {
+        void syncProjectToBackend(
+          {
+            ...existing,
+            volunteers: (existing.volunteers || []).map((v) =>
+              v.id === volunteer.id ? volunteer : v
+            ),
+          },
+          false
+        );
+      }
+    },
+    [syncProjectToBackend]
+  );
 
   const addVendor = useCallback(
     (projectId: string, vendorData: Omit<Vendor, 'id'>): Vendor => {
@@ -1603,28 +1900,48 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         ...vendorData,
         id: `ven-${Date.now().toString(36)}`,
       };
+      const existing = projectsRef.current.find((p) => p.id === projectId);
       setProjects((prev) =>
         prev.map((p) =>
           p.id === projectId ? { ...p, vendors: [newVendor, ...(p.vendors || [])] } : p
         )
       );
+      if (existing) {
+        void syncProjectToBackend(
+          { ...existing, vendors: [newVendor, ...(existing.vendors || [])] },
+          false
+        );
+      }
       return newVendor;
     },
-    []
+    [syncProjectToBackend]
   );
 
-  const updateVendor = useCallback((projectId: string, vendor: Vendor) => {
-    setProjects((prev) =>
-      prev.map((p) =>
-        p.id === projectId
-          ? {
-              ...p,
-              vendors: (p.vendors || []).map((v) => (v.id === vendor.id ? vendor : v)),
-            }
-          : p
-      )
-    );
-  }, []);
+  const updateVendor = useCallback(
+    (projectId: string, vendor: Vendor) => {
+      const existing = projectsRef.current.find((p) => p.id === projectId);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                vendors: (p.vendors || []).map((v) => (v.id === vendor.id ? vendor : v)),
+              }
+            : p
+        )
+      );
+      if (existing) {
+        void syncProjectToBackend(
+          {
+            ...existing,
+            vendors: (existing.vendors || []).map((v) => (v.id === vendor.id ? vendor : v)),
+          },
+          false
+        );
+      }
+    },
+    [syncProjectToBackend]
+  );
 
   const addSpeaker = useCallback(
     (projectId: string, speakerData: Omit<EventSpeaker, 'id'>): EventSpeaker => {
@@ -1632,6 +1949,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         ...speakerData,
         id: `spk-${Date.now().toString(36)}`,
       };
+      const existing = projectsRef.current.find((p) => p.id === projectId);
       setProjects((prev) =>
         prev.map((p) =>
           p.id === projectId
@@ -1646,38 +1964,79 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
             : p
         )
       );
+      if (existing) {
+        void syncProjectToBackend(
+          {
+            ...existing,
+            speakers: [newSpeaker, ...(existing.speakers || [])],
+            metrics: {
+              ...existing.metrics,
+              speakersOrGuestsCount: (existing.speakers?.length || 0) + 1,
+            },
+          },
+          false
+        );
+      }
       return newSpeaker;
     },
-    []
+    [syncProjectToBackend]
   );
 
-  const updateSpeaker = useCallback((projectId: string, speaker: EventSpeaker) => {
-    setProjects((prev) =>
-      prev.map((p) =>
-        p.id === projectId
-          ? {
-              ...p,
-              speakers: (p.speakers || []).map((s) =>
-                s.id === speaker.id ? speaker : s
-              ),
-            }
-          : p
-      )
-    );
-  }, []);
+  const updateSpeaker = useCallback(
+    (projectId: string, speaker: EventSpeaker) => {
+      const existing = projectsRef.current.find((p) => p.id === projectId);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                speakers: (p.speakers || []).map((s) =>
+                  s.id === speaker.id ? speaker : s
+                ),
+              }
+            : p
+        )
+      );
+      if (existing) {
+        void syncProjectToBackend(
+          {
+            ...existing,
+            speakers: (existing.speakers || []).map((s) =>
+              s.id === speaker.id ? speaker : s
+            ),
+          },
+          false
+        );
+      }
+    },
+    [syncProjectToBackend]
+  );
 
-  const updateAgendaItem = useCallback((projectId: string, item: AgendaItem) => {
-    setProjects((prev) =>
-      prev.map((p) =>
-        p.id === projectId
-          ? {
-              ...p,
-              agenda: (p.agenda || []).map((a) => (a.id === item.id ? item : a)),
-            }
-          : p
-      )
-    );
-  }, []);
+  const updateAgendaItem = useCallback(
+    (projectId: string, item: AgendaItem) => {
+      const existing = projectsRef.current.find((p) => p.id === projectId);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                agenda: (p.agenda || []).map((a) => (a.id === item.id ? item : a)),
+              }
+            : p
+        )
+      );
+      if (existing) {
+        void syncProjectToBackend(
+          {
+            ...existing,
+            agenda: (existing.agenda || []).map((a) => (a.id === item.id ? item : a)),
+          },
+          false
+        );
+      }
+    },
+    [syncProjectToBackend]
+  );
 
   const addAgendaItem = useCallback(
     (projectId: string, itemData: Omit<AgendaItem, 'id'>): AgendaItem => {
@@ -1685,14 +2044,21 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         ...itemData,
         id: `ag-${Date.now().toString(36)}`,
       };
+      const existing = projectsRef.current.find((p) => p.id === projectId);
       setProjects((prev) =>
         prev.map((p) =>
           p.id === projectId ? { ...p, agenda: [...(p.agenda || []), newItem] } : p
         )
       );
+      if (existing) {
+        void syncProjectToBackend(
+          { ...existing, agenda: [...(existing.agenda || []), newItem] },
+          false
+        );
+      }
       return newItem;
     },
-    []
+    [syncProjectToBackend]
   );
 
   // --- Operational Proposals ---
@@ -1711,6 +2077,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         status: proposalData.status || 'pending_approval',
       };
       setProposals((prev) => [newProposal, ...prev]);
+      void syncProposalToBackend(newProposal);
       addActivityLog({
         agentId: 'agent-chronos',
         agentName: 'Chronos Webb',
@@ -1738,7 +2105,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
       });
       return newProposal;
     },
-    [addActivityLog, syncToSupabase]
+    [addActivityLog, syncToSupabase, syncProposalToBackend]
   );
 
   const approveProposal = useCallback(
@@ -1903,6 +2270,42 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         status: 'approved',
         resolved_at: resolvedAt,
       });
+      void syncProposalToBackend({
+        ...proposal,
+        status: 'approved',
+        resolvedAt,
+        relatedIncidentId: createdIncidentId,
+      });
+      if ((scheduleUpdates.length > 0 || speakerUpdate) && targetProject) {
+        const updatedAgenda = (targetProject.agenda || []).map((item) => {
+          const update = scheduleUpdates.find((u) => u.sessionId === item.id);
+          if (!update) return item;
+          const parsedNewStart = parseTimeToMinutes(update.newTime);
+          const computedEndTime =
+            parsedNewStart !== null
+              ? formatMinutesToTime(parsedNewStart + Math.max(15, item.durationMinutes || 30))
+              : item.endTime;
+          return {
+            ...item,
+            time: update.newTime || item.time,
+            endTime: computedEndTime,
+            status: (update.newStatus as AgendaItem['status']) || item.status,
+            speaker: update.newSpeaker || item.speaker,
+          };
+        });
+        const updatedSpeakers = (targetProject.speakers || []).map((spk) => {
+          if (!speakerUpdate || spk.id !== speakerUpdate.speakerId) return spk;
+          return {
+            ...spk,
+            status: speakerUpdate.newStatus,
+            delayMinutes: speakerUpdate.delayMinutes,
+          };
+        });
+        void syncProjectToBackend(
+          { ...targetProject, agenda: updatedAgenda, speakers: updatedSpeakers },
+          false
+        );
+      }
     },
     [
       proposals,
@@ -1912,6 +2315,8 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
       createAnnouncement,
       addActivityLog,
       syncToSupabase,
+      syncProposalToBackend,
+      syncProjectToBackend,
     ]
   );
 
@@ -1926,6 +2331,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
           p.id === proposalId ? { ...p, status: 'rejected', resolvedAt } : p
         )
       );
+      void syncProposalToBackend({ ...proposal, status: 'rejected', resolvedAt });
 
       addActivityLog({
         agentId: 'agent-chronos',
@@ -1938,7 +2344,233 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         details: reason,
       });
     },
-    [proposals, addActivityLog]
+    [proposals, addActivityLog, syncProposalToBackend]
+  );
+
+  // --- Clients, Decorations, Budget ---
+  const createClientProfile = useCallback(
+    (clientData: Omit<ClientProfile, 'id' | 'createdAt'>): ClientProfile => {
+      const newClient: ClientProfile = {
+        ...clientData,
+        id: `cli-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        workspaceId: clientData.workspaceId ?? currentWorkspaceId ?? 'demo-workspace',
+        ownerId: clientData.ownerId ?? currentUserId ?? 'demo-workspace',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      setClients((prev) => [newClient, ...prev]);
+      void syncClientToBackend(newClient);
+      return newClient;
+    },
+    [currentWorkspaceId, currentUserId, syncClientToBackend]
+  );
+
+  const updateClientProfile = useCallback(
+    (updatedClient: ClientProfile) => {
+      const next: ClientProfile = {
+        ...updatedClient,
+        updatedAt: new Date().toISOString(),
+      };
+      setClients((prev) => prev.map((c) => (c.id === next.id ? next : c)));
+      void syncClientToBackend(next);
+    },
+    [syncClientToBackend]
+  );
+
+  const deleteClientProfile = useCallback((clientId: string) => {
+    setClients((prev) => prev.filter((c) => c.id !== clientId));
+  }, []);
+
+  const addDecorationItem = useCallback(
+    (
+      projectId: string,
+      itemData: Omit<DecorationRequirement, 'id' | 'projectId' | 'createdAt'>
+    ): DecorationRequirement => {
+      const now = new Date().toISOString();
+      const newItem: DecorationRequirement = {
+        ...itemData,
+        id: `dec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        projectId,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const existing = projectsRef.current.find((p) => p.id === projectId);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? { ...p, decorationItems: [newItem, ...(p.decorationItems || [])] }
+            : p
+        )
+      );
+      if (existing) {
+        void syncProjectToBackend(
+          {
+            ...existing,
+            decorationItems: [newItem, ...(existing.decorationItems || [])],
+          },
+          false
+        );
+      }
+      return newItem;
+    },
+    [syncProjectToBackend]
+  );
+
+  const updateDecorationItem = useCallback(
+    (projectId: string, item: DecorationRequirement) => {
+      const nextItem: DecorationRequirement = {
+        ...item,
+        updatedAt: new Date().toISOString(),
+      };
+      const existing = projectsRef.current.find((p) => p.id === projectId);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                decorationItems: (p.decorationItems || []).map((d) =>
+                  d.id === nextItem.id ? nextItem : d
+                ),
+              }
+            : p
+        )
+      );
+      if (existing) {
+        void syncProjectToBackend(
+          {
+            ...existing,
+            decorationItems: (existing.decorationItems || []).map((d) =>
+              d.id === nextItem.id ? nextItem : d
+            ),
+          },
+          false
+        );
+      }
+    },
+    [syncProjectToBackend]
+  );
+
+  const deleteDecorationItem = useCallback(
+    (projectId: string, itemId: string) => {
+      const existing = projectsRef.current.find((p) => p.id === projectId);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                decorationItems: (p.decorationItems || []).filter((d) => d.id !== itemId),
+              }
+            : p
+        )
+      );
+      if (existing) {
+        void syncProjectToBackend(
+          {
+            ...existing,
+            decorationItems: (existing.decorationItems || []).filter(
+              (d) => d.id !== itemId
+            ),
+          },
+          false
+        );
+      }
+    },
+    [syncProjectToBackend]
+  );
+
+  const addBudgetItem = useCallback(
+    (
+      projectId: string,
+      itemData: Omit<BudgetItem, 'id' | 'projectId' | 'createdAt'>
+    ): BudgetItem => {
+      const now = new Date().toISOString();
+      const newItem: BudgetItem = {
+        ...itemData,
+        id: `bud-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        projectId,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const existing = projectsRef.current.find((p) => p.id === projectId);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? { ...p, budgetItems: [newItem, ...(p.budgetItems || [])] }
+            : p
+        )
+      );
+      if (existing) {
+        void syncProjectToBackend(
+          {
+            ...existing,
+            budgetItems: [newItem, ...(existing.budgetItems || [])],
+          },
+          false
+        );
+      }
+      return newItem;
+    },
+    [syncProjectToBackend]
+  );
+
+  const updateBudgetItem = useCallback(
+    (projectId: string, item: BudgetItem) => {
+      const nextItem: BudgetItem = {
+        ...item,
+        updatedAt: new Date().toISOString(),
+      };
+      const existing = projectsRef.current.find((p) => p.id === projectId);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                budgetItems: (p.budgetItems || []).map((b) =>
+                  b.id === nextItem.id ? nextItem : b
+                ),
+              }
+            : p
+        )
+      );
+      if (existing) {
+        void syncProjectToBackend(
+          {
+            ...existing,
+            budgetItems: (existing.budgetItems || []).map((b) =>
+              b.id === nextItem.id ? nextItem : b
+            ),
+          },
+          false
+        );
+      }
+    },
+    [syncProjectToBackend]
+  );
+
+  const deleteBudgetItem = useCallback(
+    (projectId: string, itemId: string) => {
+      const existing = projectsRef.current.find((p) => p.id === projectId);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                budgetItems: (p.budgetItems || []).filter((b) => b.id !== itemId),
+              }
+            : p
+        )
+      );
+      if (existing) {
+        void syncProjectToBackend(
+          {
+            ...existing,
+            budgetItems: (existing.budgetItems || []).filter((b) => b.id !== itemId),
+          },
+          false
+        );
+      }
+    },
+    [syncProjectToBackend]
   );
 
   const saveSarvamSettings = useCallback((newSettings: Partial<SarvamSettings>) => {
@@ -1958,6 +2590,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
     setAnnouncements(INITIAL_ANNOUNCEMENTS);
     setQaQuestions(INITIAL_QA_QUESTIONS);
     setProposals(INITIAL_PROPOSALS);
+    setClients(INITIAL_CLIENTS);
     setSarvamSettingsState(DEFAULT_SARVAM_SETTINGS);
     setSupabaseSettingsState(DEFAULT_SUPABASE_SETTINGS);
     setEventBrief(null);
@@ -1977,6 +2610,7 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         announcements,
         qaQuestions,
         proposals,
+        clients,
         conflicts,
         sarvamSettings,
         supabaseSettings,
@@ -2042,6 +2676,15 @@ export function EchoFrameProvider({ children }: { children: ReactNode }) {
         stageProposal,
         approveProposal,
         rejectProposal,
+        createClientProfile,
+        updateClientProfile,
+        deleteClientProfile,
+        addDecorationItem,
+        updateDecorationItem,
+        deleteDecorationItem,
+        addBudgetItem,
+        updateBudgetItem,
+        deleteBudgetItem,
       }}
     >
       {children}

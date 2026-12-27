@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { analyzeOperationalCommand } from '@/lib/intelligence/event-intelligence';
 import {
-  checkRateLimit,
+  buildRateLimitHeaders,
+  checkRateLimitDistributed,
   createRateLimitResponse,
   getClientIp,
   sanitizeError,
@@ -44,7 +45,7 @@ export async function POST(req: Request) {
   let overrideApiKey: string | undefined;
 
   try {
-    const rl = checkRateLimit(
+    const rl = await checkRateLimitDistributed(
       `intel-command:${getClientIp(req)}`,
       COMMAND_RATE_LIMIT,
       COMMAND_RATE_WINDOW_MS
@@ -73,7 +74,7 @@ export async function POST(req: Request) {
       apiKey,
       selectedEntities,
     } = parsed.data;
-    overrideApiKey = apiKey;
+    overrideApiKey = process.env.NODE_ENV === 'production' ? undefined : apiKey;
 
     const primaryText = (instruction || transcript || '').trim();
 
@@ -84,18 +85,21 @@ export async function POST(req: Request) {
       tasks: (tasks as unknown as Task[]) || [],
       incidents: (incidents as unknown as Incident[]) || [],
       language,
-      apiKey,
+      apiKey: overrideApiKey,
       selectedEntities,
     });
 
-    return NextResponse.json({
-      success: true,
-      commandAnalysis: result.commandAnalysis,
-      proposal: result.operationalProposal,
-      operationalProposal: result.operationalProposal,
-      provider: result.provider,
-      isConfigured: result.isConfigured,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        commandAnalysis: result.commandAnalysis,
+        proposal: result.operationalProposal,
+        operationalProposal: result.operationalProposal,
+        provider: result.provider,
+        isConfigured: result.isConfigured,
+      },
+      { headers: buildRateLimitHeaders(rl, COMMAND_RATE_LIMIT) }
+    );
   } catch (err: unknown) {
     const safeMessage = sanitizeError(err, [overrideApiKey]);
     return NextResponse.json(

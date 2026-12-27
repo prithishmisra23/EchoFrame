@@ -5,10 +5,17 @@ export interface RateLimitResult {
   remaining: number;
   resetAt: number;
   retryAfterSeconds: number;
+  backend?: 'upstash_redis' | 'memory_fallback';
 }
 
+/**
+ * Development / single-instance in-memory sliding-window store.
+ * Not shared across serverless/multi-instance deployments; use
+ * `checkRateLimitDistributed` with Upstash Redis in production.
+ */
 const requestWindows = new Map<string, number[]>();
 let cleanupCounter = 0;
+let warnedMissingDistributedStore = false;
 
 function pruneExpiredKeys(now: number, maxWindowMs: number): void {
   cleanupCounter += 1;
@@ -25,8 +32,9 @@ function pruneExpiredKeys(now: number, maxWindowMs: number): void {
 }
 
 /**
- * In-memory sliding-window rate limiter.
+ * Development / single-instance in-memory sliding-window rate limiter fallback.
  * Tracks individual request timestamps within [now - windowMs, now].
+ * For multi-instance production deployments, prefer `checkRateLimitDistributed`.
  */
 export function checkRateLimit(
   key: string,
@@ -53,6 +61,7 @@ export function checkRateLimit(
       remaining: 0,
       resetAt,
       retryAfterSeconds,
+      backend: 'memory_fallback',
     };
   }
 
@@ -67,7 +76,97 @@ export function checkRateLimit(
     remaining: Math.max(0, safeLimit - activeTimestamps.length),
     resetAt,
     retryAfterSeconds: 0,
+    backend: 'memory_fallback',
   };
+}
+
+/**
+ * Distributed rate limiter using Upstash Redis REST (`UPSTASH_REDIS_REST_URL` +
+ * `UPSTASH_REDIS_REST_TOKEN`) when configured, falling back to the single-instance
+ * in-memory `checkRateLimit` in local development or if Redis is unreachable.
+ */
+export async function checkRateLimitDistributed(
+  key: string,
+  limit = 60,
+  windowMs = 60_000
+): Promise<RateLimitResult> {
+  const safeLimit = Math.max(1, Math.floor(limit));
+  const safeWindowMs = Math.max(1000, Math.floor(windowMs));
+
+  const upstashUrl = process.env.UPSTASH_REDIS_REST_URL?.trim().replace(/\/+$/, '');
+  const upstashToken = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+
+  if (!upstashUrl || !upstashToken) {
+    if (process.env.NODE_ENV === 'production' && !warnedMissingDistributedStore) {
+      warnedMissingDistributedStore = true;
+      console.warn(
+        '[rate-limit] UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN not configured; falling back to single-instance in-memory rate limiter.'
+      );
+    }
+    return checkRateLimit(key, safeLimit, safeWindowMs);
+  }
+
+  const redisKey = `echoframe:rl:${key}`;
+  const now = Date.now();
+
+  try {
+    const pipelineRes = await fetch(`${upstashUrl}/pipeline`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${upstashToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify([
+        ['INCR', redisKey],
+        ['PTTL', redisKey],
+      ]),
+      cache: 'no-store',
+    });
+
+    if (!pipelineRes.ok) {
+      return checkRateLimit(key, safeLimit, safeWindowMs);
+    }
+
+    const payload = (await pipelineRes.json()) as Array<{ result?: number | string; error?: string }>;
+    const count = Number(payload?.[0]?.result ?? 0);
+    let pttl = Number(payload?.[1]?.result ?? -1);
+
+    if (!Number.isFinite(count) || count <= 0) {
+      return checkRateLimit(key, safeLimit, safeWindowMs);
+    }
+
+    if (count === 1 || !Number.isFinite(pttl) || pttl < 0) {
+      await fetch(`${upstashUrl}/pexpire/${encodeURIComponent(redisKey)}/${safeWindowMs}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${upstashToken}`,
+        },
+        cache: 'no-store',
+      }).catch(() => undefined);
+      pttl = safeWindowMs;
+    }
+
+    const resetAt = now + Math.max(1000, pttl);
+    if (count > safeLimit) {
+      return {
+        allowed: false,
+        remaining: 0,
+        resetAt,
+        retryAfterSeconds: Math.max(1, Math.ceil((resetAt - now) / 1000)),
+        backend: 'upstash_redis',
+      };
+    }
+
+    return {
+      allowed: true,
+      remaining: Math.max(0, safeLimit - count),
+      resetAt,
+      retryAfterSeconds: 0,
+      backend: 'upstash_redis',
+    };
+  } catch {
+    return checkRateLimit(key, safeLimit, safeWindowMs);
+  }
 }
 
 /**
@@ -136,6 +235,7 @@ export function sanitizeError(
 
   const secretsToRedact = [
     process.env.SARVAM_API_KEY,
+    process.env.UPSTASH_REDIS_REST_TOKEN,
     ...extraSecrets,
   ]
     .filter((s): s is string => typeof s === 'string' && s.trim().length >= 4)
